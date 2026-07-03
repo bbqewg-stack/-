@@ -882,7 +882,6 @@ function CompanyInfoPage({ data }: { data: ProposalData }) {
                 {[
                   ["전기공사업", "전기공사업 면허 보유"],
                   ["신재생에너지", "태양광발전 시공 전문업체"],
-                  ["사후관리", "O&M 서비스 제공"],
                   ["품질보증", "모듈·인버터 (제조사 보증기간 적용) / 구조·전기 3년"],
                 ].map(([k, v], i) => (
                   <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
@@ -900,7 +899,7 @@ function CompanyInfoPage({ data }: { data: ProposalData }) {
               <li>· 자체 설계·시공 일괄 수행으로 공기 단축 및 비용 절감</li>
               <li>· 구조물 제작부터 전기공사·준공검사·에너지관리공단 등록까지 원스톱 처리</li>
               <li>· 발전사업허가·개발행위 등 인허가 업무 직접 대행</li>
-              <li>· LS ELECTRIC, KT 협력업체 및 볼보그룹코리아, 에이스침대, 한독약품 등 대기업 공사 다수 시공</li>
+              <li>· LS ELECTRIC, KT 협력업체 및<br />&nbsp;&nbsp;&nbsp;볼보그룹코리아, 에이스침대, 한독약품 등 대기업 공사 다수 시공</li>
             </ul>
           </div>
         </div>
