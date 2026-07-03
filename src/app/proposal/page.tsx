@@ -552,6 +552,8 @@ function RevenuePage({ data }: { data: ProposalData }) {
   const roi20 = cost > 0 ? Math.round((totalWan20 / cost) * 100) : 0;
 
   const rows = [1, 2, 3, 5, 7, 10, 15, 20];
+  // 표시 행 중 공사금액을 처음 초과하는 연차 (breakevenYr가 표시 행에 없을 수 있음)
+  const breakevenDisplayYr = rows.find(yr => degradedCumWan(annualWan, yr) >= cost) ?? 0;
 
   return (
     <Page>
@@ -620,7 +622,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
         <div className="w-64 flex-shrink-0">
           <p className="text-xs font-semibold text-slate-500 mb-3">누적 수익 vs 공사금액</p>
           {rows.map(yr => (
-            <RevenueBar key={yr} year={yr} cumWan={Math.round(degradedCumWan(annualWan, yr))} targetWan={cost} breakevenYr={breakevenYr} />
+            <RevenueBar key={yr} year={yr} cumWan={Math.round(degradedCumWan(annualWan, yr))} targetWan={cost} breakevenYr={breakevenDisplayYr} />
           ))}
           <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-2">
             <div className="w-3 h-3 rounded bg-slate-200 border border-slate-300" />
