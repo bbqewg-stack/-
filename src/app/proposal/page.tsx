@@ -265,60 +265,103 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
   const breakevenYr = degradedBreakeven(annualWan, cost);
   const twentyYrWan = Math.round(degradedCumWan(annualWan, 20));
   const roi20 = cost > 0 ? Math.round((twentyYrWan / cost) * 100) : 0;
+  const chartYears = [1, 2, 3, 5, 7, 10, 13, 15, 17, 20];
 
   return (
     <Page>
       <SectionTitle num="01" title="사업 핵심 요약" sub="Executive Summary" />
 
-      <div className="grid grid-cols-4 gap-4 mb-6">
-        <KpiCard label="예상 설치 용량" value={fmtKw(data.totalCapacityKw)} sub={`모듈 ${data.totalModules.toLocaleString("ko")}장`} accent />
-        <KpiCard label="연간 예상 발전량" value={fmtKwh(annualKwh)} sub={`일조 ${data.peakSunHours}h/일 기준`} />
-        <KpiCard label="연평균 예상 수익" value={fmtWan(annualWan)} sub={`단가 ${calcBlendedRate(data).toFixed(1)}원/kWh`} />
-        <KpiCard label="예상 투자 회수 기간" value={`${breakevenYr}년`} sub={`20년 예상 누적 ${fmtWan(twentyYrWan)}`} accent />
-      </div>
+      {/* print에서 flex-1로 나머지 높이를 채워 내용을 균등 배분 */}
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        <div>
+          <div className="grid grid-cols-4 gap-4 mb-5">
+            <KpiCard label="예상 설치 용량" value={fmtKw(data.totalCapacityKw)} sub={`모듈 ${data.totalModules.toLocaleString("ko")}장`} accent />
+            <KpiCard label="연간 예상 발전량" value={fmtKwh(annualKwh)} sub={`일조 ${data.peakSunHours}h/일 기준`} />
+            <KpiCard label="연평균 예상 수익" value={fmtWan(annualWan)} sub={`단가 ${calcBlendedRate(data).toFixed(1)}원/kWh`} />
+            <KpiCard label="예상 투자 회수 기간" value={`${breakevenYr}년`} sub={`20년 예상 누적 ${fmtWan(twentyYrWan)}`} accent />
+          </div>
 
-      {/* 주요 사업 정보 표 */}
-      <div className="grid grid-cols-2 gap-5">
-        <table className="w-full text-sm border-collapse">
-          <tbody>
-            {[
-              ["사업명", data.projectName || "태양광 발전소"],
-              ["설치 위치", data.location || "-"],
-              ["사업 구분", "건물 지붕·옥상 태양광"],
-              ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압 연계" : "380V 저압 연계"],
-              ["모듈 방위각", data.zones.length > 0 ? (() => {
-                const angles = data.zones.map(z => z.angle);
-                return angles.every(a => a === angles[0]) ? `${angles[0].toFixed(1)}°` : `최소 ${Math.min(...angles).toFixed(1)}° / 최대 ${Math.max(...angles).toFixed(1)}°`;
-              })() : "-"],
-            ].map(([k, v], i) => (
-              <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
-                <td className="py-2 px-3 text-slate-500 font-medium text-xs border border-slate-200 w-32">{k}</td>
-                <td className="py-2 px-3 text-slate-700 border border-slate-200">{v}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <table className="w-full text-sm border-collapse">
-          <tbody>
-            {[
-              ["모듈 사양", data.moduleMaker || `${data.moduleWattage}W`],
-              ["총 모듈 수", `${data.totalModules.toLocaleString("ko")} 장`],
-              ["예상 공사금액", fmtWan(cost)],
-              ["20년 예상 누적 수익", fmtWan(twentyYrWan)],
-              ["20년 예상 투자수익률", `${roi20}%`],
-            ].map(([k, v], i) => (
-              <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
-                <td className="py-2 px-3 text-slate-500 font-medium text-xs border border-slate-200 w-36">{k}</td>
-                <td className="py-2 px-3 text-slate-700 border border-slate-200 font-semibold">{v}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          <div className="grid grid-cols-2 gap-5">
+            <table className="w-full text-sm border-collapse">
+              <tbody>
+                {[
+                  ["사업명", data.projectName || "태양광 발전소"],
+                  ["설치 위치", data.location || "-"],
+                  ["사업 구분", "건물 지붕·옥상 태양광"],
+                  ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압 연계" : "380V 저압 연계"],
+                  ["모듈 방위각", data.zones.length > 0 ? (() => {
+                    const angles = data.zones.map(z => z.angle);
+                    return angles.every(a => a === angles[0]) ? `${angles[0].toFixed(1)}°` : `최소 ${Math.min(...angles).toFixed(1)}° / 최대 ${Math.max(...angles).toFixed(1)}°`;
+                  })() : "-"],
+                ].map(([k, v], i) => (
+                  <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
+                    <td className="py-2 px-3 text-slate-500 font-medium text-xs border border-slate-200 w-32">{k}</td>
+                    <td className="py-2 px-3 text-slate-700 border border-slate-200">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <table className="w-full text-sm border-collapse">
+              <tbody>
+                {[
+                  ["모듈 사양", data.moduleMaker || `${data.moduleWattage}W`],
+                  ["총 모듈 수", `${data.totalModules.toLocaleString("ko")} 장`],
+                  ["예상 공사금액", fmtWan(cost)],
+                  ["20년 예상 누적 수익", fmtWan(twentyYrWan)],
+                  ["20년 예상 투자수익률", `${roi20}%`],
+                ].map(([k, v], i) => (
+                  <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
+                    <td className="py-2 px-3 text-slate-500 font-medium text-xs border border-slate-200 w-36">{k}</td>
+                    <td className="py-2 px-3 text-slate-700 border border-slate-200 font-semibold">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
 
-      <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-700">
-        ※ 수익 분석은 전력거래소 현물시세 기준이며, SMP·REC 가격 변동에 따라 실제 수익은 달라질 수 있습니다.
-        제품 보증: 태양광 모듈 12년, 인버터 5년, 구조 및 전기 3년
+        {/* 20년 누적 수익 미니 바 차트 */}
+        <div className="border border-slate-200 rounded-xl p-4 bg-slate-50">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-xs font-semibold text-slate-500">20년 누적 예상 수익 추이 (연간 0.6% 발전량 감소 반영)</p>
+            <p className="text-xs font-black text-navy">20년 합계: {fmtWan(twentyYrWan)} · ROI {roi20}%</p>
+          </div>
+          <div className="flex items-end gap-1" style={{ height: "72px" }}>
+            {chartYears.map(yr => {
+              const cum = degradedCumWan(annualWan, yr);
+              const pct = twentyYrWan > 0 ? (cum / twentyYrWan) * 100 : 0;
+              const isBreakeven = yr === breakevenYr;
+              const recovered = cum >= cost;
+              return (
+                <div key={yr} className="flex-1 flex flex-col items-center justify-end" style={{ height: "100%" }}>
+                  <div style={{
+                    width: "100%",
+                    height: `${Math.max(3, pct * 0.72)}px`,
+                    backgroundColor: isBreakeven ? "#10b981" : recovered ? "#3b82f6" : "#93c5fd",
+                    borderRadius: "2px 2px 0 0",
+                  }} />
+                  <span style={{ fontSize: "9px", color: "#94a3b8", marginTop: "2px" }}>{yr}년</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-2 pt-2 border-t border-slate-200 flex items-center gap-4 text-xs text-slate-400">
+            <span className="flex items-center gap-1">
+              <span style={{ display: "inline-block", width: 10, height: 10, backgroundColor: "#10b981", borderRadius: 2 }} />투자 회수
+            </span>
+            <span className="flex items-center gap-1">
+              <span style={{ display: "inline-block", width: 10, height: 10, backgroundColor: "#3b82f6", borderRadius: 2 }} />수익 달성
+            </span>
+            <span className="flex items-center gap-1">
+              <span style={{ display: "inline-block", width: 10, height: 10, backgroundColor: "#93c5fd", borderRadius: 2 }} />누적 중
+            </span>
+          </div>
+        </div>
+
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-700">
+          ※ 수익 분석은 전력거래소 현물시세 기준이며, SMP·REC 가격 변동에 따라 실제 수익은 달라질 수 있습니다.
+          제품 보증: 태양광 모듈 12년, 인버터 5년, 구조 및 전기 3년
+        </div>
       </div>
     </Page>
   );
@@ -474,7 +517,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
   const totalWan20 = degradedCumWan(annualWan, 20);
   const roi20 = cost > 0 ? Math.round((totalWan20 / cost) * 100) : 0;
 
-  const rows = [1, 2, 3, 5, 7, 10, 12, 15, 17, 20];
+  const rows = [1, 2, 3, 5, 7, 10, 15, 20];
 
   return (
     <Page>
@@ -666,7 +709,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
     <Page>
       <SectionTitle num="05" title="공사 개요" sub="Construction Overview" />
 
-      <div className="grid grid-cols-2 gap-5 mb-5">
+      <div className="grid grid-cols-2 gap-4 mb-3">
         {/* 공사 기본사항 */}
         <div>
           <div className="bg-navy text-white rounded-t-lg px-4 py-2 font-bold text-sm">공사 기본사항</div>
@@ -715,18 +758,18 @@ function ConstructionPage({ data }: { data: ProposalData }) {
       </div>
 
       {/* 공사 범위 */}
-      <div className="mb-5">
+      <div className="mb-3">
         <div className="bg-slate-700 text-white rounded-t-lg px-4 py-2 font-bold text-sm">공사 범위 및 주요 공정</div>
-        <div className="border border-slate-200 rounded-b-lg p-4">
-          <div className="grid grid-cols-3 gap-4">
+        <div className="border border-slate-200 rounded-b-lg p-3">
+          <div className="grid grid-cols-3 gap-3">
             {[
               { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공 (방수 포함)", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
               { title: "전기 공사", items: ["모듈 직·병렬 배선 (DC)", "접속함·인버터 설치", "AC 배선·분전반 공사", "계통연계 및 한전 협의"] },
               { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 REC 등록", "PPA 계약 및 상업운전"] },
             ].map(({ title, items }, i) => (
-              <div key={i} className="bg-slate-50 rounded-lg p-3">
-                <p className="text-xs font-bold text-navy mb-2">{title}</p>
-                <ul className="text-xs text-slate-600 space-y-1">
+              <div key={i} className="bg-slate-50 rounded-lg p-2">
+                <p className="text-xs font-bold text-navy mb-1.5">{title}</p>
+                <ul className="text-xs text-slate-600 space-y-0.5">
                   {items.map((item, j) => <li key={j}>· {item}</li>)}
                 </ul>
               </div>
@@ -999,11 +1042,27 @@ export default function ProposalPage() {
           .proposal-page {
             max-width: none;
             width: 100%;
-            padding: 12mm 14mm;
+            /* A4 landscape 210mm - 상하 8mm margin×2 = 194mm 정확히 채움 */
+            height: 194mm;
+            box-sizing: border-box;
+            overflow: hidden;
+            padding: 7mm 11mm;
             box-shadow: none;
             page-break-after: always;
-            min-height: 0;
             break-after: page;
+            display: flex;
+            flex-direction: column;
+          }
+          /* 커버는 수평 flex 유지 + 패딩 없음 */
+          .cover-page {
+            flex-direction: row !important;
+            padding: 0 !important;
+          }
+          /* 테이블 셀 패딩 압축 */
+          .proposal-page table td,
+          .proposal-page table th {
+            padding-top: 3px !important;
+            padding-bottom: 3px !important;
           }
           .proposal-page + .proposal-page { border-top: none; }
           body { margin: 0; }
