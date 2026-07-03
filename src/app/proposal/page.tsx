@@ -359,8 +359,8 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
         </div>
 
         <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-700">
-          ※ 수익 분석은 전력거래소 현물시세 기준이며, SMP·REC 가격 변동에 따라 실제 수익은 달라질 수 있습니다.
-          제품 보증: 태양광 모듈 12년, 인버터 5년, 구조 및 전기 3년
+          ※ 수익 분석은 전력거래소 현물시세 기준이며, SMP·REC 가격 변동에 따라 실제 수익은 달라질 수 있습니다.<br />
+          ※ 태양광 예상 설치 용량은 현장 실사 후 변동 가능성 있음.
         </div>
       </div>
     </Page>
@@ -455,6 +455,40 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
               </table>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* 설계 기준 및 주의사항 */}
+      <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl">
+        <p className="text-xs font-bold text-navy mb-3">설계 기준 및 주의사항</p>
+        <div className="grid grid-cols-3 gap-4 text-xs text-slate-600">
+          <div>
+            <p className="font-semibold text-slate-700 mb-1.5">발전 조건</p>
+            <ul className="space-y-1">
+              <li>· 일평균 일조시간 {data.peakSunHours}h 기준</li>
+              <li>· 시스템 효율 {Math.round(data.systemEfficiency * 100)}% 적용</li>
+              <li>· 기상 조건에 따라 실제 발전량 변동 가능</li>
+              <li>· 발전량 분석은 연간 0.6% 출력 저하 반영</li>
+            </ul>
+          </div>
+          <div>
+            <p className="font-semibold text-slate-700 mb-1.5">설치 조건</p>
+            <ul className="space-y-1">
+              <li>· 지붕 구조 강도 사전 검토 필수</li>
+              <li>· 방수층 보호 및 관통부 실링 처리</li>
+              <li>· 예상 설치 용량은 현장 실사 후 변동 가능</li>
+              <li>· 구조물 앵커 부식 방지 처리 적용</li>
+            </ul>
+          </div>
+          <div>
+            <p className="font-semibold text-slate-700 mb-1.5">관계 법령 및 안전</p>
+            <ul className="space-y-1">
+              <li>· 전기사업법 및 전기안전관리법 준수</li>
+              <li>· 신재생에너지 설비 KS 규격 적용</li>
+              <li>· 사용전 안전검사 필수 이행</li>
+              <li>· 태양광 모듈 KC 인증 제품 사용</li>
+            </ul>
+          </div>
         </div>
       </div>
     </Page>
@@ -572,7 +606,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
                       {fmtWan(Math.round(cumWan))}
                     </td>
                     <td className="py-2 px-3 text-right border border-slate-200 text-xs">
-                      {isBreakeven && <span className="bg-emerald-500 text-white px-2 py-0.5 rounded-full font-bold">투자 회수</span>}
+                      {isBreakeven && <span className="bg-emerald-500 text-white px-2 py-0.5 rounded-full font-bold">손익분기</span>}
                       {!isBreakeven && yr === 20 && <span className="text-blue-500 font-semibold">최종</span>}
                     </td>
                   </tr>
@@ -594,7 +628,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
           </div>
           <div className="flex items-center gap-2 mt-1">
             <div className="w-3 h-3 rounded bg-emerald-500" />
-            <span className="text-xs text-slate-500">투자 회수 시점</span>
+            <span className="text-xs text-slate-500">예상 손익 분기점</span>
           </div>
           <div className="mt-4 p-3 bg-navy rounded-lg text-white text-center">
             <p className="text-xs text-blue-200">20년 예상 누적 수익</p>
@@ -606,7 +640,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
 
       <p className="text-xs text-slate-400 mt-3">
         ※ 발전량 및 수익은 매년 0.6% 감소 반영(모듈 출력 저하). 전력거래소 현물시세 기준이며 SMP·REC 변동 시 실제 수익은 달라질 수 있습니다.
-        구조물 보강·한전 인입·부가세 별도. 제품보증: 모듈 12년 / 인버터 5년 / 구조·전기 3년
+        구조물 보강·한전 인입·부가세 별도. 제품보증: 모듈·인버터 (제조사 보증기간 적용) / 구조·전기 3년
       </p>
     </Page>
   );
@@ -640,17 +674,9 @@ function BusinessOverviewPage({ data }: { data: ProposalData }) {
             18개 공급의무자가 의무공급량을 신재생에너지 공급인증서 구매로 충당합니다.
           </p>
           <div className="mt-4 bg-slate-50 rounded-lg p-3">
-            <p className="text-xs text-slate-500">건축물 기존시설 REC 가중치</p>
-            <div className="flex gap-4 mt-2">
-              <div className="text-center">
-                <p className="text-lg font-black text-navy">1.5</p>
-                <p className="text-xs text-slate-400">100kW 미만</p>
-              </div>
-              <div className="text-center">
-                <p className="text-lg font-black text-slate-500">1.0</p>
-                <p className="text-xs text-slate-400">100kW~3MW</p>
-              </div>
-            </div>
+            <p className="text-xs text-slate-500">적용 REC 단가</p>
+            <p className="text-2xl font-black text-navy mt-1">{data.recRate}원<span className="text-sm font-normal text-slate-400">/kWh</span></p>
+            <p className="text-xs text-slate-400 mt-1">가중치 {data.recWeight} 적용 · SMP + REC = {calcBlendedRate(data).toFixed(1)}원/kWh</p>
           </div>
         </div>
       </div>
@@ -662,7 +688,7 @@ function BusinessOverviewPage({ data }: { data: ProposalData }) {
             { step: "1단계", title: "사업 검토", items: ["사업 신청", "사업 검토 (금융)", "현장 검증 (공사)"] },
             { step: "2단계", title: "사업 준비", items: ["발전사업허가신청", "구조검토·전기설계", "개발행위신청, PPA접수", "자재발주 및 준비"] },
             { step: "3단계", title: "공사·검사", items: ["착공신고", "구조물·전기공사", "사용전안전검사", "준공검사"] },
-            { step: "4단계", title: "사업 완료", items: ["한전 PPA 계약", "상업운전개시", "REC 등록", "사업개시신고"] },
+            { step: "4단계", title: "사업 완료", items: ["한전 PPA 계약", "상업운전개시", "에너지관리공단 등록", "사업개시신고"] },
           ].map(({ step, title, items }, i) => (
             <div key={i} className={`flex-1 rounded-lg p-4 ${i === 1 ? "bg-navy text-white" : "bg-slate-50"}`}>
               <p className={`text-xs font-bold mb-1 ${i === 1 ? "text-blue-200" : "text-slate-400"}`}>{step}</p>
@@ -765,7 +791,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
             {[
               { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공 (방수 포함)", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
               { title: "전기 공사", items: ["모듈 직·병렬 배선 (DC)", "접속함·인버터 설치", "AC 배선·분전반 공사", "계통연계 및 한전 협의"] },
-              { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 REC 등록", "PPA 계약 및 상업운전"] },
+              { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 에너지관리공단 등록", "PPA 계약 및 상업운전"] },
             ].map(({ title, items }, i) => (
               <div key={i} className="bg-slate-50 rounded-lg p-2">
                 <p className="text-xs font-bold text-navy mb-1.5">{title}</p>
@@ -797,7 +823,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
                 { phase: "2단계", label: "인허가 준비", detail: "발전사업허가, 개발행위 신청, PPA 접수", range: "1~3개월", accent: false },
                 { phase: "3단계", label: "설계·자재 발주", detail: "구조설계, 전기설계, 자재 발주·반입", range: "3~5개월", accent: false },
                 { phase: "4단계", label: "착공·시공", detail: "구조물 시공, 모듈 설치, 전기 공사", range: "5~7개월", accent: true },
-                { phase: "5단계", label: "준공·상업운전", detail: "사용전검사, 준공, PPA 체결, REC 등록", range: "7~8개월", accent: false },
+                { phase: "5단계", label: "준공·상업운전", detail: "사용전검사, 준공, PPA 체결, 에너지관리공단 등록", range: "7~8개월", accent: false },
               ].map(({ phase, label, detail, range, accent }, i) => (
                 <tr key={i} className={accent ? "bg-navy text-white" : i % 2 === 0 ? "bg-white" : "bg-slate-50"}>
                   <td className={`py-2 px-3 border border-slate-200 font-bold ${accent ? "text-blue-200 border-slate-600" : "text-navy"}`}>{phase}</td>
@@ -855,7 +881,7 @@ function CompanyInfoPage({ data }: { data: ProposalData }) {
                   ["전기공사업", "전기공사업 면허 보유"],
                   ["신재생에너지", "태양광발전 시공 전문업체"],
                   ["사후관리", "O&M 서비스 제공"],
-                  ["품질보증", "모듈 12년 / 인버터 5년 / 구조·전기 3년"],
+                  ["품질보증", "모듈·인버터 (제조사 보증기간 적용) / 구조·전기 3년"],
                 ].map(([k, v], i) => (
                   <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
                     <td className="py-2 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-28">{k}</td>
@@ -867,12 +893,12 @@ function CompanyInfoPage({ data }: { data: ProposalData }) {
           </div>
 
           <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
-            <p className="text-xs font-bold text-navy mb-2">A/S 및 유지보수</p>
+            <p className="text-xs font-bold text-navy mb-2">시공 역량 및 강점</p>
             <ul className="text-xs text-slate-600 space-y-1.5">
-              <li>· 준공 후 무상 A/S: 구조물·전기 3년, 모듈 12년, 인버터 5년</li>
-              <li>· 실시간 발전량 모니터링 및 이상 감지 알림</li>
-              <li>· 연 1회 정기 점검 및 패널 세척 서비스 제공</li>
-              <li>· 고장 발생 시 48시간 이내 현장 대응</li>
+              <li>· 자체 설계·시공 일괄 수행으로 공기 단축 및 비용 절감</li>
+              <li>· 구조물 제작부터 전기공사·준공검사·에너지관리공단 등록까지 원스톱 처리</li>
+              <li>· 발전사업허가·개발행위 등 인허가 업무 직접 대행</li>
+              <li>· 준공 후 실시간 발전량 모니터링 시스템 무상 제공</li>
             </ul>
           </div>
         </div>
