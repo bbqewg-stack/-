@@ -771,7 +771,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
                 ["모듈 총 수량", `${data.totalModules.toLocaleString("ko")} 장`],
                 ["인버터 구성", inverterStr],
                 ["모듈 구성 (직·병렬)", data.modulesPerString > 0 ? `${data.modulesPerString}직렬 × ${data.totalStrings}병렬` : "-"],
-                ["구조물", "아연도금 강관 / 알루미늄 합금 (건물 부착형)"],
+                ["구조물", "POSMAC 3.0 / 용융아연도금 / 알루미늄 합금"],
                 ["전기 공사", "DC 배선, 접속함, 분전반, 계통연계반"],
                 ["모니터링", "웹·앱 실시간 발전량 모니터링 시스템"],
               ].map(([k, v], i) => (
@@ -791,7 +791,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
         <div className="border border-slate-200 rounded-b-lg p-3">
           <div className="grid grid-cols-3 gap-3">
             {[
-              { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공 (방수 포함)", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
+              { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
               { title: "전기 공사", items: ["모듈 직·병렬 배선 (DC)", "접속함·인버터 설치", "AC 배선·분전반 공사", "계통연계 및 한전 협의"] },
               { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 에너지관리공단 등록", "PPA 계약 및 상업운전"] },
             ].map(({ title, items }, i) => (
@@ -900,7 +900,7 @@ function CompanyInfoPage({ data }: { data: ProposalData }) {
               <li>· 자체 설계·시공 일괄 수행으로 공기 단축 및 비용 절감</li>
               <li>· 구조물 제작부터 전기공사·준공검사·에너지관리공단 등록까지 원스톱 처리</li>
               <li>· 발전사업허가·개발행위 등 인허가 업무 직접 대행</li>
-              <li>· 준공 후 실시간 발전량 모니터링 시스템 무상 제공</li>
+              <li>· LS ELECTRIC, KT 협력업체 및 볼보그룹코리아, 에이스침대, 한독약품 등 대기업 공사 다수 시공</li>
             </ul>
           </div>
         </div>
