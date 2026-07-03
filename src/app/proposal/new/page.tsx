@@ -4,13 +4,25 @@ import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ProposalData, BLANK_PROPOSAL, saveProposalData, calcBlendedRate, calcConstructionCostWan } from "@/lib/proposalData";
 
+const MODULE_PRESETS = [
+  { label: "LONGI 660W",   wattage: 660 },
+  { label: "JINKO 660W",   wattage: 660 },
+  { label: "TRINA 730W",   wattage: 730 },
+  { label: "한화큐셀 640W", wattage: 640 },
+  { label: "한화큐셀 730W", wattage: 730 },
+];
+
 const inputCls = "w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-400 focus:border-transparent";
+const calcCls  = "w-full bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-sm text-blue-800 font-semibold";
 const labelCls = "block text-xs font-semibold text-slate-500 mb-1";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className={labelCls}>{label}</label>
+      <label className={labelCls}>
+        {label}
+        {hint && <span className="ml-1 font-normal text-blue-400">{hint}</span>}
+      </label>
       {children}
     </div>
   );
@@ -25,6 +37,16 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+function calcModules(capacityKw: number, wattage: number) {
+  if (!capacityKw || !wattage) return 0;
+  return Math.round((capacityKw * 1000) / wattage);
+}
+
+function calcStrings(totalModules: number, modulesPerString: number) {
+  if (!totalModules || !modulesPerString) return 0;
+  return Math.round(totalModules / modulesPerString);
+}
+
 export default function NewProposalPage() {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -36,7 +58,29 @@ export default function NewProposalPage() {
   const [imagePreview, setImagePreview] = useState<string>("");
   const [dragging, setDragging] = useState(false);
 
-  const set = (patch: Partial<ProposalData>) => setForm(prev => ({ ...prev, ...patch }));
+  // 자동 계산 값
+  const autoModules = calcModules(form.totalCapacityKw, form.moduleWattage);
+  const autoStrings = calcStrings(autoModules, form.modulesPerString);
+
+  // form에 자동값 반영하며 저장
+  const set = (patch: Partial<ProposalData>) => {
+    setForm(prev => {
+      const next = { ...prev, ...patch };
+      // 용량 or 단위 용량 변경 시 모듈 수 자동 계산
+      const modules = calcModules(next.totalCapacityKw, next.moduleWattage);
+      if (modules > 0) next.totalModules = modules;
+      // 모듈 수 or 직렬 수 변경 시 병렬 수 자동 계산
+      const strings = calcStrings(next.totalModules, next.modulesPerString);
+      if (strings > 0) next.totalStrings = strings;
+      return next;
+    });
+  };
+
+  const selectPreset = (label: string) => {
+    const preset = MODULE_PRESETS.find(p => p.label === label);
+    if (preset) set({ moduleMaker: preset.label, moduleWattage: preset.wattage });
+    else set({ moduleMaker: label });
+  };
 
   const loadImage = (file: File) => {
     if (!file.type.startsWith("image/")) return;
@@ -67,9 +111,11 @@ export default function NewProposalPage() {
     router.push("/proposal");
   };
 
-  const blended = calcBlendedRate(form);
+  const blended   = calcBlendedRate(form);
   const totalCost = calcConstructionCostWan(form);
-  const isReady = form.projectName.trim().length > 0;
+  const isReady   = form.projectName.trim().length > 0;
+
+  const selectedPresetLabel = MODULE_PRESETS.find(p => p.label === form.moduleMaker)?.label ?? "";
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -109,40 +155,85 @@ export default function NewProposalPage() {
         </Section>
 
         {/* 시스템 사양 */}
-        <Section title="시스템 사양">
-          <Field label="설치 용량 (kW)">
-            <input className={inputCls} type="number" min={0} step={0.1} value={form.totalCapacityKw || ""}
-              onChange={e => set({ totalCapacityKw: +e.target.value })} placeholder="예) 99.5" />
-          </Field>
-          <Field label="모듈 수 (매)">
-            <input className={inputCls} type="number" min={0} value={form.totalModules || ""}
-              onChange={e => set({ totalModules: +e.target.value })} placeholder="예) 199" />
-          </Field>
-          <Field label="모듈 단위 용량 (W)">
-            <input className={inputCls} type="number" min={0} value={form.moduleWattage || ""}
-              onChange={e => set({ moduleWattage: +e.target.value })} placeholder="예) 500" />
-          </Field>
-          <Field label="모듈 제조사/모델명">
-            <input className={inputCls} value={form.moduleMaker}
-              onChange={e => set({ moduleMaker: e.target.value })} placeholder="예) 한화 Q.PEAK DUO-G9" />
-          </Field>
-          <Field label="직렬 연결 수 (모듈/string)">
-            <input className={inputCls} type="number" min={0} value={form.modulesPerString || ""}
-              onChange={e => set({ modulesPerString: +e.target.value })} placeholder="예) 15" />
-          </Field>
-          <Field label="병렬 연결 수 (string 수)">
-            <input className={inputCls} type="number" min={0} value={form.totalStrings || ""}
-              onChange={e => set({ totalStrings: +e.target.value })} placeholder="예) 13" />
-          </Field>
-          <Field label="일평균 일조시간 (h)">
-            <input className={inputCls} type="number" min={0} step={0.1} value={form.peakSunHours}
-              onChange={e => set({ peakSunHours: +e.target.value })} />
-          </Field>
-          <Field label="시스템 효율 (%)">
-            <input className={inputCls} type="number" min={0} max={100} value={Math.round(form.systemEfficiency * 100)}
-              onChange={e => set({ systemEfficiency: +e.target.value / 100 })} />
-          </Field>
-        </Section>
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <h2 className="text-sm font-bold text-slate-700 mb-4 pb-2 border-b border-slate-100">시스템 사양</h2>
+          <div className="grid grid-cols-2 gap-4">
+
+            {/* 설치 용량 */}
+            <Field label="설치 용량 (kW)">
+              <input className={inputCls} type="number" min={0} step={0.1}
+                value={form.totalCapacityKw || ""}
+                onChange={e => set({ totalCapacityKw: +e.target.value })}
+                placeholder="예) 99.5" />
+            </Field>
+
+            {/* 모듈 수 — 자동 계산 */}
+            <Field label="모듈 수 (매)" hint="자동 계산">
+              <div className={calcCls}>
+                {autoModules > 0 ? `${autoModules.toLocaleString("ko")} 매` : "—"}
+              </div>
+            </Field>
+
+            {/* 모듈 프리셋 선택 */}
+            <Field label="모듈 제조사/모델">
+              <select
+                className={inputCls}
+                value={selectedPresetLabel}
+                onChange={e => selectPreset(e.target.value)}
+              >
+                <option value="">직접 입력</option>
+                {MODULE_PRESETS.map(p => (
+                  <option key={p.label} value={p.label}>{p.label}</option>
+                ))}
+              </select>
+            </Field>
+
+            {/* 직접 입력 모델명 (프리셋 미선택 시) */}
+            <Field label="모델명 직접 입력">
+              <input className={inputCls} value={form.moduleMaker}
+                onChange={e => set({ moduleMaker: e.target.value })}
+                placeholder="예) 한화 Q.PEAK DUO-G9" />
+            </Field>
+
+            {/* 모듈 단위 용량 */}
+            <Field label="모듈 단위 용량 (W)">
+              <input className={inputCls} type="number" min={0}
+                value={form.moduleWattage || ""}
+                onChange={e => set({ moduleWattage: +e.target.value })}
+                placeholder="예) 660" />
+            </Field>
+
+            {/* 직렬 연결 수 */}
+            <Field label="직렬 연결 수 (모듈/string)">
+              <input className={inputCls} type="number" min={1}
+                value={form.modulesPerString || ""}
+                onChange={e => set({ modulesPerString: +e.target.value })}
+                placeholder="예) 15" />
+            </Field>
+
+            {/* 병렬 연결 수 — 자동 계산 */}
+            <Field label="병렬 연결 수 (string 수)" hint="자동 계산">
+              <div className={calcCls}>
+                {autoStrings > 0 ? `${autoStrings} string` : "—"}
+              </div>
+            </Field>
+
+            {/* 일조시간 */}
+            <Field label="일평균 일조시간 (h)">
+              <input className={inputCls} type="number" min={0} step={0.1}
+                value={form.peakSunHours}
+                onChange={e => set({ peakSunHours: +e.target.value })} />
+            </Field>
+
+            {/* 시스템 효율 */}
+            <Field label="시스템 효율 (%)">
+              <input className={inputCls} type="number" min={0} max={100}
+                value={Math.round(form.systemEfficiency * 100)}
+                onChange={e => set({ systemEfficiency: +e.target.value / 100 })} />
+            </Field>
+
+          </div>
+        </div>
 
         {/* 배치도 이미지 */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
