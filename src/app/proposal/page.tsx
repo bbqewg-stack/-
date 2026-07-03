@@ -466,7 +466,6 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
             <p className="font-semibold text-slate-700 mb-1.5">발전 조건</p>
             <ul className="space-y-1">
               <li>· 일평균 일조시간 {data.peakSunHours}h 기준</li>
-              <li>· 시스템 효율 {Math.round(data.systemEfficiency * 100)}% 적용</li>
               <li>· 기상 조건에 따라 실제 발전량 변동 가능</li>
               <li>· 발전량 분석은 연간 0.6% 출력 저하 반영</li>
             </ul>
@@ -474,10 +473,10 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
           <div>
             <p className="font-semibold text-slate-700 mb-1.5">설치 조건</p>
             <ul className="space-y-1">
-              <li>· 지붕 구조 강도 사전 검토 필수</li>
+              <li>· 태양광 구조(기존 건축물 등) 구조 안정성 검토 진행</li>
               <li>· 방수층 보호 및 관통부 실링 처리</li>
               <li>· 예상 설치 용량은 현장 실사 후 변동 가능</li>
-              <li>· 구조물 앵커 부식 방지 처리 적용</li>
+              <li>· 부식에 강한 구조물 사용 (POSMAC 등)</li>
             </ul>
           </div>
           <div>
@@ -486,7 +485,7 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
               <li>· 전기사업법 및 전기안전관리법 준수</li>
               <li>· 신재생에너지 설비 KS 규격 적용</li>
               <li>· 사용전 안전검사 필수 이행</li>
-              <li>· 태양광 모듈 KC 인증 제품 사용</li>
+              <li>· 기자재 KC 인증 제품 사용</li>
             </ul>
           </div>
         </div>
