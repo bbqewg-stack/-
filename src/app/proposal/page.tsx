@@ -8,7 +8,6 @@ import {
   saveProposalData,
   calcAnnualGenerationKwh,
   calcAnnualRevenueWan,
-  calcBreakevenYear,
   calcBlendedRate,
   calcConstructionCostWan,
   BLANK_PROPOSAL,
@@ -158,6 +157,10 @@ function Page({ children, className = "" }: { children: React.ReactNode; classNa
   return (
     <div className={`proposal-page ${className}`}>
       {children}
+      <div className="page-logo-footer">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/company-logo.png" alt="TNE" style={{ height: "22px", width: "auto", objectFit: "contain" }} />
+      </div>
     </div>
   );
 }
@@ -211,22 +214,15 @@ function CoverPage({ data }: { data: ProposalData }) {
           <h2 className="text-lg font-bold text-slate-500 mb-6">
             Solar Power Project Proposal
           </h2>
-          <div className="flex gap-6 mt-8">
+          {data.location && (
+            <p className="text-xs text-slate-500 mt-2 mb-1">
+              📍 {data.location}
+            </p>
+          )}
+          <div className="flex gap-6 mt-6">
             <div className="text-center">
               <p className="text-3xl font-black text-blue-600">{fmtKw(data.totalCapacityKw)}</p>
-              <p className="text-xs text-slate-400 mt-1">설치 용량</p>
-            </div>
-            <div className="w-px bg-slate-200" />
-            <div className="text-center">
-              <p className="text-3xl font-black text-blue-600">{data.totalModules.toLocaleString("ko")}장</p>
-              <p className="text-xs text-slate-400 mt-1">태양광 모듈</p>
-            </div>
-            <div className="w-px bg-slate-200" />
-            <div className="text-center">
-              <p className="text-3xl font-black text-emerald-600">
-                {calcBreakevenYear(data)}년
-              </p>
-              <p className="text-xs text-slate-400 mt-1">투자 회수</p>
+              <p className="text-xs text-slate-400 mt-1">예상 설치 용량</p>
             </div>
           </div>
         </div>
@@ -262,9 +258,9 @@ function KpiCard({ label, value, sub, accent = false }: { label: string; value: 
 function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
   const annualKwh = calcAnnualGenerationKwh(data);
   const annualWan = calcAnnualRevenueWan(data);
-  const breakevenYr = calcBreakevenYear(data);
-  const twentyYrWan = annualWan * 20;
   const cost = calcConstructionCostWan(data);
+  const breakevenYr = degradedBreakeven(annualWan, cost);
+  const twentyYrWan = Math.round(degradedCumWan(annualWan, 20));
   const roi20 = cost > 0 ? Math.round((twentyYrWan / cost) * 100) : 0;
 
   return (
@@ -272,10 +268,10 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
       <SectionTitle num="01" title="사업 핵심 요약" sub="Executive Summary" />
 
       <div className="grid grid-cols-4 gap-4 mb-6">
-        <KpiCard label="설치 용량" value={fmtKw(data.totalCapacityKw)} sub={`모듈 ${data.totalModules.toLocaleString("ko")}장`} accent />
+        <KpiCard label="예상 설치 용량" value={fmtKw(data.totalCapacityKw)} sub={`모듈 ${data.totalModules.toLocaleString("ko")}장`} accent />
         <KpiCard label="연간 예상 발전량" value={fmtKwh(annualKwh)} sub={`일조 ${data.peakSunHours}h/일 기준`} />
         <KpiCard label="연평균 예상 수익" value={fmtWan(annualWan)} sub={`단가 ${calcBlendedRate(data).toFixed(1)}원/kWh`} />
-        <KpiCard label="투자 회수 기간" value={`${breakevenYr}년`} sub={`20년 누적 ${fmtWan(twentyYrWan)}`} accent />
+        <KpiCard label="예상 투자 회수 기간" value={`${breakevenYr}년`} sub={`20년 예상 누적 ${fmtWan(twentyYrWan)}`} accent />
       </div>
 
       {/* 주요 사업 정보 표 */}
@@ -305,8 +301,8 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
               ["모듈 사양", data.moduleMaker || `${data.moduleWattage}W`],
               ["총 모듈 수", `${data.totalModules.toLocaleString("ko")} 장`],
               ["예상 공사금액", fmtWan(cost)],
-              ["20년 누적 수익", fmtWan(twentyYrWan)],
-              ["20년 투자수익률", `${roi20}%`],
+              ["20년 예상 누적 수익", fmtWan(twentyYrWan)],
+              ["20년 예상 투자수익률", `${roi20}%`],
             ].map(([k, v], i) => (
               <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
                 <td className="py-2 px-3 text-slate-500 font-medium text-xs border border-slate-200 w-36">{k}</td>
@@ -443,25 +439,50 @@ function RevenueBar({ year, cumWan, targetWan, breakevenYr }: { year: number; cu
   );
 }
 
+const DEGRADATION = 0.006; // 0.6% per year
+
+function degradedYearlyKwh(baseKwh: number, year: number) {
+  return baseKwh * Math.pow(1 - DEGRADATION, year - 1);
+}
+function degradedYearlyWan(baseWan: number, year: number) {
+  return baseWan * Math.pow(1 - DEGRADATION, year - 1);
+}
+function degradedCumWan(baseWan: number, years: number) {
+  // geometric series sum
+  return baseWan * (1 - Math.pow(1 - DEGRADATION, years)) / DEGRADATION;
+}
+function degradedCumKwh(baseKwh: number, years: number) {
+  return baseKwh * (1 - Math.pow(1 - DEGRADATION, years)) / DEGRADATION;
+}
+function degradedBreakeven(baseWan: number, cost: number) {
+  if (baseWan <= 0) return 0;
+  for (let yr = 1; yr <= 30; yr++) {
+    if (degradedCumWan(baseWan, yr) >= cost) return yr;
+  }
+  return 30;
+}
+
 function RevenuePage({ data }: { data: ProposalData }) {
   const annualWan = calcAnnualRevenueWan(data);
   const annualKwh = calcAnnualGenerationKwh(data);
-  const breakevenYr = calcBreakevenYear(data);
   const cost = calcConstructionCostWan(data);
   const blended = calcBlendedRate(data);
+  const breakevenYr = degradedBreakeven(annualWan, cost);
+  const totalWan20 = degradedCumWan(annualWan, 20);
+  const roi20 = cost > 0 ? Math.round((totalWan20 / cost) * 100) : 0;
 
   const rows = [1, 2, 3, 5, 7, 10, 12, 15, 17, 20];
 
   return (
     <Page>
-      <SectionTitle num="03" title="수익 분석" sub="Revenue Analysis · 연평균 일일 발전시간 기준" />
+      <SectionTitle num="03" title="수익 분석" sub="Revenue Analysis · 연간 0.6% 발전량 감소 반영" />
 
       {/* Summary row */}
       <div className="grid grid-cols-4 gap-3 mb-6">
         {[
           { k: "SMP+REC 적용 단가", v: `${blended.toFixed(1)}원/kWh`, sub: `SMP ${data.smpRate} + REC ${data.recRate}×${data.recWeight}` },
-          { k: "연간 예상 발전량", v: fmtKwh(annualKwh), sub: `${data.peakSunHours}h × 365일` },
-          { k: "연평균 예상 수익", v: fmtWan(annualWan), sub: "순수익 (세전)" },
+          { k: "1년차 예상 발전량", v: fmtKwh(annualKwh), sub: `${data.peakSunHours}h × 365일` },
+          { k: "1년차 예상 수익", v: fmtWan(annualWan), sub: "순수익 (세전)" },
           { k: "예상 공사금액", v: fmtWan(cost), sub: "VAT 별도" },
         ].map(({ k, v, sub }) => (
           <div key={k} className="bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -487,7 +508,9 @@ function RevenuePage({ data }: { data: ProposalData }) {
             </thead>
             <tbody>
               {rows.map((yr, i) => {
-                const cumWan = annualWan * yr;
+                const yrKwh = degradedYearlyKwh(annualKwh, yr);
+                const yrWan = degradedYearlyWan(annualWan, yr);
+                const cumWan = degradedCumWan(annualWan, yr);
                 const isBreakeven = yr === breakevenYr;
                 const recovered = cumWan >= cost;
                 return (
@@ -497,10 +520,10 @@ function RevenuePage({ data }: { data: ProposalData }) {
                       : i % 2 === 0 ? "bg-white" : "bg-slate-50"
                   }>
                     <td className="py-2 px-3 font-semibold border border-slate-200 text-navy">{yr}년</td>
-                    <td className="py-2 px-3 text-right border border-slate-200 text-slate-600">{fmtKwh(annualKwh * yr)}</td>
-                    <td className="py-2 px-3 text-right border border-slate-200 text-slate-700 font-medium">{fmtWan(annualWan)}</td>
+                    <td className="py-2 px-3 text-right border border-slate-200 text-slate-600">{fmtKwh(yrKwh)}</td>
+                    <td className="py-2 px-3 text-right border border-slate-200 text-slate-700 font-medium">{fmtWan(Math.round(yrWan))}</td>
                     <td className={`py-2 px-3 text-right border border-slate-200 font-bold ${isBreakeven ? "text-emerald-600" : recovered ? "text-blue-600" : "text-slate-700"}`}>
-                      {fmtWan(cumWan)}
+                      {fmtWan(Math.round(cumWan))}
                     </td>
                     <td className="py-2 px-3 text-right border border-slate-200 text-xs">
                       {isBreakeven && <span className="bg-emerald-500 text-white px-2 py-0.5 rounded-full font-bold">투자 회수</span>}
@@ -517,7 +540,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
         <div className="w-64 flex-shrink-0">
           <p className="text-xs font-semibold text-slate-500 mb-3">누적 수익 vs 공사금액</p>
           {rows.map(yr => (
-            <RevenueBar key={yr} year={yr} cumWan={annualWan * yr} targetWan={cost} breakevenYr={breakevenYr} />
+            <RevenueBar key={yr} year={yr} cumWan={Math.round(degradedCumWan(annualWan, yr))} targetWan={cost} breakevenYr={breakevenYr} />
           ))}
           <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-2">
             <div className="w-3 h-3 rounded bg-slate-200 border border-slate-300" />
@@ -528,15 +551,15 @@ function RevenuePage({ data }: { data: ProposalData }) {
             <span className="text-xs text-slate-500">투자 회수 시점</span>
           </div>
           <div className="mt-4 p-3 bg-navy rounded-lg text-white text-center">
-            <p className="text-xs text-blue-200">20년 누적 수익</p>
-            <p className="text-xl font-black mt-1">{fmtWan(annualWan * 20)}</p>
-            <p className="text-xs text-blue-200 mt-1">투자수익률 {cost > 0 ? Math.round((annualWan * 20 / cost) * 100) : 0}%</p>
+            <p className="text-xs text-blue-200">20년 예상 누적 수익</p>
+            <p className="text-xl font-black mt-1">{fmtWan(Math.round(totalWan20))}</p>
+            <p className="text-xs text-blue-200 mt-1">20년 예상 투자수익률 {roi20}%</p>
           </div>
         </div>
       </div>
 
       <p className="text-xs text-slate-400 mt-3">
-        ※ 발전 수익은 전력거래소 현물시세 기준이며 SMP·REC 변동 시 수익이 달라질 수 있습니다.
+        ※ 발전량 및 수익은 매년 0.6% 감소 반영(모듈 출력 저하). 전력거래소 현물시세 기준이며 SMP·REC 변동 시 실제 수익은 달라질 수 있습니다.
         구조물 보강·한전 인입·부가세 별도. 제품보증: 모듈 12년 / 인버터 5년 / 구조·전기 3년
       </p>
     </Page>
@@ -612,94 +635,207 @@ function BusinessOverviewPage({ data }: { data: ProposalData }) {
 // ── 06. Construction Overview ────────────────────────────────────────────────
 
 function ConstructionPage({ data }: { data: ProposalData }) {
+  const inverterStr = (() => {
+    const kw = data.totalCapacityKw;
+    if (kw <= 0) return "-";
+    let best: { n125: number; n60: number; n50: number } | null = null;
+    let bestScore = Infinity;
+    for (let n125 = 0; n125 <= Math.ceil(kw / 125) + 2; n125++) {
+      const rem1 = kw - n125 * 125;
+      for (let n60 = 0; n60 <= Math.ceil(Math.max(0, rem1) / 60) + 2; n60++) {
+        const rem2 = rem1 - n60 * 60;
+        const n50 = rem2 > 0 ? Math.ceil(rem2 / 50) : 0;
+        const total = n125 * 125 + n60 * 60 + n50 * 50;
+        if (total < kw) continue;
+        const score = (total - kw) * 3 + n60 * 30 + n50 * 20 - n125 * 50;
+        if (score < bestScore) { bestScore = score; best = { n125, n60, n50 }; }
+      }
+    }
+    if (!best) return "-";
+    const parts = [];
+    if (best.n125 > 0) parts.push(`125kW × ${best.n125}대`);
+    if (best.n60 > 0) parts.push(`60kW × ${best.n60}대`);
+    if (best.n50 > 0) parts.push(`50kW × ${best.n50}대`);
+    return parts.join(" / ") || "-";
+  })();
+
   return (
     <Page>
       <SectionTitle num="05" title="공사 개요" sub="Construction Overview" />
 
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-2 gap-5 mb-5">
+        {/* 공사 기본사항 */}
         <div>
+          <div className="bg-navy text-white rounded-t-lg px-4 py-2 font-bold text-sm">공사 기본사항</div>
           <table className="w-full text-sm border-collapse">
             <tbody>
               {[
-                ["사업구분", "태양광 발전사업"],
-                ["공사명", `${data.projectName || "태양광발전소"}`],
+                ["사업 구분", "태양광 발전사업 (신재생에너지)"],
+                ["공사명", data.projectName || "태양광발전소"],
                 ["설치 위치", data.location || "-"],
                 ["사업자명", data.clientName || "-"],
-                ["시설 규모", `지붕·옥상 / ${fmtKw(data.totalCapacityKw)}`],
-                ["공사 범위", "구조물·모듈 설치, 전기공사 전체"],
-                ["인버터 구성", (() => {
-                  const kw = data.totalCapacityKw;
-                  if (kw <= 0) return "-";
-                  let best: { n125: number; n60: number; n50: number } | null = null;
-                  let bestScore = Infinity;
-                  for (let n125 = 0; n125 <= Math.ceil(kw / 125) + 2; n125++) {
-                    const rem1 = kw - n125 * 125;
-                    for (let n60 = 0; n60 <= Math.ceil(Math.max(0, rem1) / 60) + 2; n60++) {
-                      const rem2 = rem1 - n60 * 60;
-                      const n50 = rem2 > 0 ? Math.ceil(rem2 / 50) : 0;
-                      const total = n125 * 125 + n60 * 60 + n50 * 50;
-                      if (total < kw) continue;
-                      const score = (total - kw) * 3 + n60 * 30 + n50 * 20 - n125 * 50;
-                      if (score < bestScore) { bestScore = score; best = { n125, n60, n50 }; }
-                    }
-                  }
-                  if (!best) return "-";
-                  const parts = [];
-                  if (best.n125 > 0) parts.push(`125kW × ${best.n125}대`);
-                  if (best.n60 > 0) parts.push(`60kW × ${best.n60}대`);
-                  if (best.n50 > 0) parts.push(`50kW × ${best.n50}대`);
-                  return parts.join(" / ") || "-";
-                })()],
+                ["시설 규모", `지붕·옥상형 / ${fmtKw(data.totalCapacityKw)}`],
+                ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압 연계" : "380V 저압 연계"],
                 ["예상 공사금액", fmtWan(calcConstructionCostWan(data)) + " (VAT 별도)"],
               ].map(([k, v], i) => (
                 <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
-                  <td className="py-2.5 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-32 align-top">{k}</td>
-                  <td className="py-2.5 px-3 text-sm text-slate-800 border border-slate-200">{v}</td>
+                  <td className="py-2 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-32 align-top">{k}</td>
+                  <td className="py-2 px-3 text-sm text-slate-800 border border-slate-200">{v}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
+        {/* 주요 설비 사양 */}
         <div>
-          <div className="bg-navy text-white rounded-t-lg px-4 py-2.5 font-bold text-sm">시공사 정보</div>
+          <div className="bg-slate-600 text-white rounded-t-lg px-4 py-2 font-bold text-sm">주요 설비 사양</div>
+          <table className="w-full text-sm border-collapse">
+            <tbody>
+              {[
+                ["태양광 모듈", data.moduleMaker || `${data.moduleWattage}W`],
+                ["모듈 총 수량", `${data.totalModules.toLocaleString("ko")} 장`],
+                ["인버터 구성", inverterStr],
+                ["모듈 구성 (직·병렬)", data.modulesPerString > 0 ? `${data.modulesPerString}직렬 × ${data.totalStrings}병렬` : "-"],
+                ["구조물", "아연도금 강관 / 알루미늄 합금 (건물 부착형)"],
+                ["전기 공사", "DC 배선, 접속함, 분전반, 계통연계반"],
+                ["모니터링", "웹·앱 실시간 발전량 모니터링 시스템"],
+              ].map(([k, v], i) => (
+                <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
+                  <td className="py-2 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-36 align-top">{k}</td>
+                  <td className="py-2 px-3 text-sm text-slate-800 border border-slate-200">{v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 공사 범위 */}
+      <div className="mb-5">
+        <div className="bg-slate-700 text-white rounded-t-lg px-4 py-2 font-bold text-sm">공사 범위 및 주요 공정</div>
+        <div className="border border-slate-200 rounded-b-lg p-4">
+          <div className="grid grid-cols-3 gap-4">
+            {[
+              { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공 (방수 포함)", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
+              { title: "전기 공사", items: ["모듈 직·병렬 배선 (DC)", "접속함·인버터 설치", "AC 배선·분전반 공사", "계통연계 및 한전 협의"] },
+              { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 REC 등록", "PPA 계약 및 상업운전"] },
+            ].map(({ title, items }, i) => (
+              <div key={i} className="bg-slate-50 rounded-lg p-3">
+                <p className="text-xs font-bold text-navy mb-2">{title}</p>
+                <ul className="text-xs text-slate-600 space-y-1">
+                  {items.map((item, j) => <li key={j}>· {item}</li>)}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 예상 착공 일정 */}
+      <div>
+        <div className="bg-slate-600 text-white rounded-t-lg px-4 py-2 font-bold text-sm">예상 추진 일정 (계약 후 기준)</div>
+        <div className="border border-slate-200 rounded-b-lg overflow-hidden">
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="py-2 px-3 border border-slate-200 text-left text-slate-600 font-semibold w-20">단계</th>
+                <th className="py-2 px-3 border border-slate-200 text-left text-slate-600 font-semibold">주요 업무</th>
+                <th className="py-2 px-3 border border-slate-200 text-left text-slate-600 font-semibold w-32">세부 내용</th>
+                <th className="py-2 px-3 border border-slate-200 text-center text-slate-600 font-semibold w-28">소요 기간</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                { phase: "1단계", label: "사업 검토·계약", detail: "현장조사, 구조검토, 계약 체결", range: "계약 후 1개월", accent: false },
+                { phase: "2단계", label: "인허가 준비", detail: "발전사업허가, 개발행위 신청, PPA 접수", range: "1~3개월", accent: false },
+                { phase: "3단계", label: "설계·자재 발주", detail: "구조설계, 전기설계, 자재 발주·반입", range: "3~5개월", accent: false },
+                { phase: "4단계", label: "착공·시공", detail: "구조물 시공, 모듈 설치, 전기 공사", range: "5~7개월", accent: true },
+                { phase: "5단계", label: "준공·상업운전", detail: "사용전검사, 준공, PPA 체결, REC 등록", range: "7~8개월", accent: false },
+              ].map(({ phase, label, detail, range, accent }, i) => (
+                <tr key={i} className={accent ? "bg-navy text-white" : i % 2 === 0 ? "bg-white" : "bg-slate-50"}>
+                  <td className={`py-2 px-3 border border-slate-200 font-bold ${accent ? "text-blue-200 border-slate-600" : "text-navy"}`}>{phase}</td>
+                  <td className={`py-2 px-3 border border-slate-200 font-semibold ${accent ? "text-white border-slate-600" : "text-slate-700"}`}>{label}</td>
+                  <td className={`py-2 px-3 border border-slate-200 ${accent ? "text-blue-100 border-slate-600" : "text-slate-500"}`}>{detail}</td>
+                  <td className={`py-2 px-3 border border-slate-200 text-center font-semibold ${accent ? "text-yellow-300 border-slate-600" : "text-slate-600"}`}>{range}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </Page>
+  );
+}
+
+// ── 07. Company Info ──────────────────────────────────────────────────────────
+
+function CompanyInfoPage({ data }: { data: ProposalData }) {
+  return (
+    <Page>
+      <SectionTitle num="06" title="시공사 정보" sub="Company Profile" />
+
+      <div className="grid grid-cols-2 gap-6">
+        {/* 회사 기본정보 */}
+        <div>
+          <div className="bg-navy text-white rounded-t-lg px-4 py-2.5 font-bold text-sm">회사 기본정보</div>
           <table className="w-full text-sm border-collapse">
             <tbody>
               {[
                 ["상호", data.companyName],
                 ["주소", data.companyAddress],
-                ["전화", data.companyTel],
+                ["대표전화", data.companyTel],
                 ["팩스", data.companyFax],
                 ["이메일", data.companyEmail],
                 ["홈페이지", data.companyWeb],
                 ["면허번호", data.companyLicense],
               ].map(([k, v], i) => (
                 <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
-                  <td className="py-2 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-24">{k}</td>
-                  <td className="py-2 px-3 text-sm text-slate-700 border border-slate-200">{v}</td>
+                  <td className="py-2.5 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-28">{k}</td>
+                  <td className="py-2.5 px-3 text-sm text-slate-700 border border-slate-200">{v}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
 
-          <div className="mt-5 p-4 bg-slate-50 border border-slate-200 rounded-lg">
-            <p className="text-xs font-semibold text-slate-500 mb-3">예상 착공 일정 (계약 후 기준)</p>
-            <div className="space-y-2">
-              {[
-                { phase: "1단계", label: "사업 검토 · 인허가 준비", range: "계약 후 1~2개월" },
-                { phase: "2단계", label: "발전사업허가 · 구조설계", range: "2~4개월" },
-                { phase: "3단계", label: "착공 · 구조물 · 전기공사", range: "5~7개월" },
-                { phase: "4단계", label: "준공 · PPA 체결 · 상업운전", range: "7~8개월" },
-              ].map(({ phase, label, range }, i) => (
-                <div key={i} className="flex items-center gap-3">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded flex-shrink-0 ${i === 2 ? "bg-navy text-white" : "bg-slate-200 text-slate-600"}`}>{phase}</span>
-                  <span className="text-xs text-slate-700 flex-1">{label}</span>
-                  <span className="text-xs text-slate-400 flex-shrink-0">{range}</span>
-                </div>
-              ))}
-            </div>
+        {/* 보유 면허 및 보증 */}
+        <div className="space-y-4">
+          <div>
+            <div className="bg-slate-600 text-white rounded-t-lg px-4 py-2.5 font-bold text-sm">보유 면허 및 인증</div>
+            <table className="w-full text-sm border-collapse">
+              <tbody>
+                {[
+                  ["전기공사업", "전기공사업 면허 보유"],
+                  ["신재생에너지", "태양광발전 시공 전문업체"],
+                  ["사후관리", "O&M 서비스 제공"],
+                  ["품질보증", "모듈 12년 / 인버터 5년 / 구조·전기 3년"],
+                ].map(([k, v], i) => (
+                  <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
+                    <td className="py-2 px-3 text-xs text-slate-500 font-semibold border border-slate-200 w-28">{k}</td>
+                    <td className="py-2 px-3 text-sm text-slate-700 border border-slate-200">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+            <p className="text-xs font-bold text-navy mb-2">A/S 및 유지보수</p>
+            <ul className="text-xs text-slate-600 space-y-1.5">
+              <li>· 준공 후 무상 A/S: 구조물·전기 3년, 모듈 12년, 인버터 5년</li>
+              <li>· 실시간 발전량 모니터링 및 이상 감지 알림</li>
+              <li>· 연 1회 정기 점검 및 패널 세척 서비스 제공</li>
+              <li>· 고장 발생 시 48시간 이내 현장 대응</li>
+            </ul>
           </div>
         </div>
+      </div>
+
+      <div className="mt-6 p-4 bg-navy text-white rounded-xl text-center">
+        <p className="text-sm font-bold mb-1">{data.companyName}</p>
+        <p className="text-xs text-blue-200">{data.companyAddress}</p>
+        <p className="text-xs text-blue-200 mt-1">TEL: {data.companyTel} · FAX: {data.companyFax} · {data.companyWeb}</p>
       </div>
     </Page>
   );
@@ -805,6 +941,7 @@ export default function ProposalPage() {
         <RevenuePage data={data} />
         <BusinessOverviewPage data={data} />
         <ConstructionPage data={data} />
+        <CompanyInfoPage data={data} />
       </div>
 
       <style>{`
@@ -835,6 +972,13 @@ export default function ProposalPage() {
         .proposal-wrap {
           background: #f1f5f9;
           padding-bottom: 40px;
+        }
+        .page-logo-footer {
+          position: absolute;
+          bottom: 10px;
+          right: 14px;
+          opacity: 0.65;
+          pointer-events: none;
         }
 
         @media print {
