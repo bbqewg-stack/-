@@ -192,10 +192,10 @@ function CoverPage({ data }: { data: ProposalData }) {
         <img src="/company-logo.png" alt="TNE" className="h-10 w-auto object-contain bg-white rounded px-2 py-1" />
         <div>
           <div className="w-8 h-0.5 bg-blue-300 mb-4" />
-          <p className="text-blue-200 text-xs leading-relaxed">
+          <p className="text-blue-200 text-sm leading-relaxed">
             태양광발전소<br />시공 전문기업
           </p>
-          <p className="text-blue-300 text-xs mt-2">Tech &amp; Engineering Corp.</p>
+          <p className="text-blue-300 text-sm mt-2">Tech &amp; Engineering Corp.</p>
         </div>
       </div>
 
@@ -215,27 +215,30 @@ function CoverPage({ data }: { data: ProposalData }) {
             Solar Power Project Proposal
           </h2>
           {data.location && (
-            <p className="text-xs text-slate-500 mt-2 mb-1">
-              📍 {data.location}
+            <p className="text-base font-bold text-slate-700 mt-2 mb-1">
+              {data.location}
             </p>
           )}
           <div className="flex gap-6 mt-6">
             <div className="text-center">
               <p className="text-3xl font-black text-blue-600">{fmtKw(data.totalCapacityKw)}</p>
-              <p className="text-xs text-slate-400 mt-1">예상 설치 용량</p>
             </div>
           </div>
         </div>
 
         <div className="flex items-end justify-between">
-          <ul className="text-xs text-slate-500 space-y-1">
+          <ul className="text-sm text-slate-500 space-y-1">
             <li>• 태양광 모듈 배치도 / Solar Modules Site Plan</li>
             <li>• 예상 용량 및 발전 수익 분석 / Revenue Analysis</li>
             <li>• 사업 진행 절차 / Project Process</li>
           </ul>
-          <div className="text-right text-xs text-slate-400">
-            <p className="font-semibold text-slate-600">{data.proposalDate}</p>
-            <p className="mt-1">{data.companyName}</p>
+          <div className="text-right text-xs text-slate-400 flex flex-col items-end gap-1">
+            <p className="font-semibold text-slate-600 text-sm">{data.proposalDate}</p>
+            <div className="flex items-center gap-2">
+              <p className="text-sm text-slate-500">{data.companyName}</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/company-logo.png" alt="TNE" style={{ height: "20px", width: "auto", objectFit: "contain", opacity: 0.65 }} />
+            </div>
           </div>
         </div>
       </div>
@@ -980,9 +983,17 @@ export default function ProposalPage() {
           opacity: 0.65;
           pointer-events: none;
         }
+        .cover-page .page-logo-footer {
+          display: none;
+        }
 
         @media print {
           @page { size: A4 landscape; margin: 8mm; }
+          * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+            color-adjust: exact !important;
+          }
           .no-print { display: none !important; }
           .proposal-wrap { background: white; padding: 0; margin: 0; }
           .proposal-page {
