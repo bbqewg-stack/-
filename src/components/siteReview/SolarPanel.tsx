@@ -70,7 +70,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
   const [tilt, setTilt] = useState(10);
   const [azimuth, setAzimuth] = useState(180);
   const [treeOn, setTreeOn] = useState(false);
-  const [treeH, setTreeH] = useState(20) // 국내 산림 성숙림 평균 수고 약 20m;
+  const [treeH, setTreeH] = useState(20); // 국내 산림 성숙림 평균 수고 약 20m
   const [view, setView] = useState<"chart" | "table">("chart");
   const [exporting, setExporting] = useState(false);
   const sunPathRef = useRef<SVGSVGElement>(null);
