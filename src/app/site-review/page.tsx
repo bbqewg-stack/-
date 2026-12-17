@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
+import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -48,6 +49,9 @@ export default function SiteReviewPage() {
   const runIdRef = useRef(0);
   const [lastRunInput, setLastRunInput] = useState<string | null>(null);
   const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
+  const [view3d, setView3d] = useState(false);
+  const [exaggeration, setExaggeration] = useState(1.5);
+  const map3dRef = useRef<SiteReview3DHandle>(null);
   const [tableOpen, setTableOpen] = useState(true);
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
   // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
@@ -120,7 +124,7 @@ export default function SiteReviewPage() {
   const selected = parcels.find(p => p.id === selectedId) ?? null;
 
   useEffect(() => {
-    if (fitToken) mapRef.current?.fitAll();
+    if (fitToken) (view3d ? map3dRef.current : mapRef.current)?.fitAll();
   }, [fitToken]);
 
   const filtered = useMemo(() => {
@@ -235,7 +239,7 @@ export default function SiteReviewPage() {
   const selectParcel = (id: string | null) => {
     setSelectedId(id);
     if (id) {
-      mapRef.current?.focus(id);
+      (view3d ? map3dRef.current : mapRef.current)?.focus(id);
       document.getElementById(`row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   };
@@ -416,7 +420,7 @@ export default function SiteReviewPage() {
                     return (
                       <button
                         key={g.index}
-                        onClick={() => mapRef.current?.fitIds(g.items.map(p => p.id))}
+                        onClick={() => (view3d ? map3dRef.current : mapRef.current)?.fitIds(g.items.map(p => p.id))}
                         className="w-full text-left rounded-md border border-slate-200 px-3 py-2 hover:border-sky-400 hover:bg-sky-50/40 transition-colors"
                       >
                         <div className="flex items-center gap-2 text-[12px]">
@@ -443,7 +447,7 @@ export default function SiteReviewPage() {
 
         {/* ── 우측: 지도 + 결과표 ── */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          <div className="relative flex-[1.35] min-h-0">
+          <div className={`relative flex-[1.35] min-h-0${view3d ? " sr-3d-on" : ""}`}>
             <SiteReviewMap
               ref={mapRef}
               parcels={parcels}
@@ -453,10 +457,23 @@ export default function SiteReviewPage() {
               onSelect={selectParcel}
               measureMode={measureMode}
             />
+            {view3d && (
+              <div className="absolute inset-0 z-[450]">
+                <SiteReview3D
+                  ref={map3dRef}
+                  parcels={parcels}
+                  neighbors={neighbors}
+                  showNeighbors={showNeighbors}
+                  selectedId={selectedId}
+                  onSelect={selectParcel}
+                  exaggeration={exaggeration}
+                />
+              </div>
+            )}
 
             {/* 지도 툴바 */}
             <div className="absolute top-4 left-4 z-[500] flex gap-2">
-              <MapButton onClick={() => mapRef.current?.fitAll()} disabled={!stats.done}>
+              <MapButton onClick={() => (view3d ? map3dRef.current : mapRef.current)?.fitAll()} disabled={!stats.done}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
                   <circle cx="12" cy="12" r="7" />
                   <circle cx="12" cy="12" r="2" fill="currentColor" />
@@ -470,7 +487,34 @@ export default function SiteReviewPage() {
                 {neighborState === "done" && <span className="ml-1.5 text-slate-400 tabular-nums">{fmt(neighbors.length)}</span>}
                 {neighborState === "error" && <span className="ml-1.5 text-amber-600">일부 실패</span>}
               </MapButton>
+              <MapButton
+                onClick={() => {
+                  setMeasureMode("none");
+                  setView3d(v => !v);
+                }}
+                active={view3d}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5" />
+                </svg>
+                3D 보기
+              </MapButton>
               <span className="w-px bg-white/40 mx-1" />
+              {view3d ? (
+                <div className="h-8 flex items-center rounded-md bg-white/95 shadow ring-1 ring-black/10 px-1 text-[12px]">
+                  <span className="px-2 text-slate-500">높이 과장</span>
+                  {[1, 1.5, 2, 3].map(v => (
+                    <button
+                      key={v}
+                      onClick={() => setExaggeration(v)}
+                      className={`h-6 px-2 rounded font-medium tabular-nums ${exaggeration === v ? "bg-[#0b1b33] text-white" : "text-slate-700 hover:bg-slate-100"}`}
+                    >
+                      {v}×
+                    </button>
+                  ))}
+                </div>
+              ) : (
+              <>
               <MapButton onClick={() => setMeasureMode(m => (m === "distance" ? "none" : "distance"))} active={measureMode === "distance"}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5"><path d="M3 17l6-6 4 4 8-8M3 21h18" /></svg>
                 거리·종단 측정
@@ -480,6 +524,8 @@ export default function SiteReviewPage() {
                 표고 확인
               </MapButton>
               <MapButton onClick={() => { mapRef.current?.clearMeasure(); setMeasureMode("none"); }}>측정 지우기</MapButton>
+              </>
+              )}
             </div>
 
             {/* 범례 */}

@@ -1,0 +1,270 @@
+"use client";
+
+// 3D 지형 보기 — VWorld 위성영상 + 정밀 표고(국토지리정보원 등고선 기반, /api/terrain) 위에 검토 필지 표시
+import "maplibre-gl/dist/maplibre-gl.css";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type * as ML from "maplibre-gl";
+import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
+import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+
+export interface SiteReview3DHandle {
+  fitAll: () => void;
+  fitIds: (ids: string[]) => void;
+  focus: (id: string) => void;
+}
+
+interface Props {
+  parcels: ReviewParcel[];
+  neighbors: NeighborParcel[];
+  showNeighbors: boolean;
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  exaggeration: number;
+}
+
+const PITCH = 62;
+const BEARING = -25;
+
+type Box = [number, number, number, number];
+
+function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Infinity]): Box {
+  const visit = (c: unknown): void => {
+    if (Array.isArray(c) && typeof c[0] === "number") {
+      const [x, y] = c as number[];
+      box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y);
+      box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+    } else if (Array.isArray(c)) c.forEach(visit);
+  };
+  visit(g.coordinates);
+  return box;
+}
+
+const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration },
+  ref,
+) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<ML.Map | null>(null);
+  const mlRef = useRef<typeof ML | null>(null);
+  const markersRef = useRef<ML.Marker[]>([]);
+  const readyRef = useRef(false);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration });
+  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration };
+
+  const fitBox = (box: Box, animate: boolean, maxZoom = 17.2) => {
+    const map = mapRef.current;
+    if (!map || !Number.isFinite(box[0])) return;
+    const cam = map.cameraForBounds([[box[0], box[1]], [box[2], box[3]]], { padding: 90, bearing: BEARING, maxZoom });
+    if (!cam) return;
+    const opts = { ...cam, pitch: PITCH, bearing: BEARING };
+    if (animate) map.flyTo({ ...opts, duration: 1400, essential: true });
+    else map.jumpTo(opts);
+  };
+
+  const allBox = () => {
+    let box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of dataRef.current.parcels) if (p.status === "done" && p.geometry) box = geomBox(p.geometry, box);
+    return box;
+  };
+
+  // ── 데이터 → 지도 ──
+  const syncData = () => {
+    const map = mapRef.current, ml = mlRef.current;
+    if (!map || !ml || !readyRef.current) return;
+    const { parcels, neighbors, showNeighbors, selectedId } = dataRef.current;
+
+    const features = parcels
+      .filter(p => p.status === "done" && p.geometry && p.verdict)
+      .map(p => {
+        const st = VERDICT_STYLE[p.verdict!];
+        return {
+          type: "Feature" as const,
+          properties: { id: p.id, fill: st.fill, stroke: st.stroke, selected: p.id === selectedId ? 1 : 0 },
+          geometry: p.geometry as GeoJSON.Geometry,
+        };
+      });
+    (map.getSource("parcels") as ML.GeoJSONSource).setData({ type: "FeatureCollection", features });
+    (map.getSource("neighbors") as ML.GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: showNeighbors
+        ? neighbors.map(n => ({ type: "Feature" as const, properties: {}, geometry: n.geometry as GeoJSON.Geometry }))
+        : [],
+    });
+
+    // 지번 라벨 (HTML 마커 — 지형 높이에 맞춰 표시)
+    markersRef.current.forEach(m => m.remove());
+    markersRef.current = [];
+    for (const p of parcels) {
+      if (p.status !== "done" || !p.geometry) continue;
+      const b = geomBox(p.geometry);
+      const at: [number, number] = p.point ? [p.point.lng, p.point.lat] : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+      const el = document.createElement("div");
+      el.className = `sr-3d-label${p.id === selectedId ? " is-selected" : ""}`;
+      el.textContent = p.jibun;
+      el.addEventListener("click", e => {
+        e.stopPropagation();
+        onSelectRef.current(p.id);
+      });
+      markersRef.current.push(new ml.Marker({ element: el, anchor: "bottom" }).setLngLat(at).addTo(map));
+    }
+  };
+
+  // ── 초기화 ──
+  useEffect(() => {
+    let disposed = false;
+    let ro: ResizeObserver | null = null;
+    (async () => {
+      const ml = await import("maplibre-gl");
+      if (disposed || !containerRef.current) return;
+      mlRef.current = ml;
+      // 워커는 public/maplibre 에 복사된 파일 사용 (scripts/copy-maplibre-worker.mjs)
+      ml.setWorkerUrl(`${window.location.origin}/maplibre/maplibre-gl-worker.mjs?v=${ml.getVersion()}`);
+      const key = process.env.NEXT_PUBLIC_VWORLD_KEY;
+      const origin = window.location.origin;
+      const map = new ml.Map({
+        container: containerRef.current,
+        style: {
+          version: 8,
+          sources: {
+            sat: {
+              type: "raster",
+              tiles: [`https://xdworld.vworld.kr/2d/Satellite/service/{z}/{x}/{y}.jpeg?apikey=${key}`],
+              tileSize: 256,
+              maxzoom: 19,
+              attribution: "국토교통부 VWorld",
+            },
+            hybrid: {
+              type: "raster",
+              tiles: [`https://xdworld.vworld.kr/2d/Hybrid/service/{z}/{x}/{y}.png?apikey=${key}`],
+              tileSize: 256,
+              maxzoom: 19,
+            },
+            dem: {
+              type: "raster-dem",
+              tiles: [`${origin}/api/terrain/{z}/{x}/{y}.png`],
+              tileSize: 256,
+              maxzoom: 15,
+              encoding: "terrarium",
+              attribution: "표고: 국토지리정보원 등고선 · AWS Terrain Tiles",
+            },
+            parcels: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+            neighbors: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+          },
+          layers: [
+            { id: "sat", type: "raster", source: "sat" },
+            { id: "hybrid", type: "raster", source: "hybrid", paint: { "raster-opacity": 0.85 } },
+            {
+              id: "neighbors-line",
+              type: "line",
+              source: "neighbors",
+              minzoom: 14,
+              paint: { "line-color": "#ffffff", "line-opacity": 0.55, "line-width": 0.8 },
+            },
+            {
+              id: "parcels-fill",
+              type: "fill",
+              source: "parcels",
+              paint: {
+                "fill-color": ["get", "fill"],
+                "fill-opacity": ["case", ["==", ["get", "selected"], 1], 0.6, 0.42],
+              },
+            },
+            {
+              id: "parcels-line",
+              type: "line",
+              source: "parcels",
+              paint: {
+                "line-color": ["case", ["==", ["get", "selected"], 1], "#ffffff", ["get", "stroke"]],
+                "line-width": ["case", ["==", ["get", "selected"], 1], 3.5, 2.2],
+              },
+            },
+          ],
+          sky: {
+            "sky-color": "#7fb3e6",
+            "horizon-color": "#dbe8f5",
+            "fog-color": "#dbe8f5",
+            "sky-horizon-blend": 0.6,
+            "horizon-fog-blend": 0.6,
+            "fog-ground-blend": 0.85,
+          },
+          terrain: { source: "dem", exaggeration: dataRef.current.exaggeration },
+        },
+        center: [127.8, 36.3],
+        zoom: 7,
+        pitch: PITCH,
+        bearing: BEARING,
+        maxPitch: 80,
+        attributionControl: { compact: true },
+      });
+      mapRef.current = map;
+      map.addControl(new ml.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: true }), "top-right");
+
+      map.on("load", () => {
+        if (disposed) return;
+        readyRef.current = true;
+        syncData();
+        fitBox(allBox(), false);
+      });
+      map.on("click", "parcels-fill", e => {
+        const id = e.features?.[0]?.properties?.id as string | undefined;
+        if (id) onSelectRef.current(id);
+      });
+      map.on("mouseenter", "parcels-fill", () => (map.getCanvas().style.cursor = "pointer"));
+      map.on("mouseleave", "parcels-fill", () => (map.getCanvas().style.cursor = ""));
+
+      ro = new ResizeObserver(() => map.resize());
+      ro.observe(containerRef.current);
+    })();
+    return () => {
+      disposed = true;
+      ro?.disconnect();
+      markersRef.current.forEach(m => m.remove());
+      markersRef.current = [];
+      mapRef.current?.remove();
+      mapRef.current = null;
+      readyRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    syncData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parcels, neighbors, showNeighbors, selectedId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && readyRef.current) map.setTerrain({ source: "dem", exaggeration });
+  }, [exaggeration]);
+
+  useImperativeHandle(ref, () => ({
+    fitAll() {
+      fitBox(allBox(), true);
+    },
+    fitIds(ids) {
+      let box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of dataRef.current.parcels) if (ids.includes(p.id) && p.geometry) box = geomBox(p.geometry, box);
+      fitBox(box, true);
+    },
+    focus(id) {
+      const p = dataRef.current.parcels.find(q => q.id === id);
+      if (p?.geometry) fitBox(geomBox(p.geometry), true, 18);
+    },
+  }));
+
+  return (
+    <div className="absolute inset-0">
+      {/* maplibre가 컨테이너에 position:relative를 지정하므로 별도 래퍼에 100% 크기로 둔다 */}
+      <div className="absolute inset-0 bg-slate-900">
+        <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+      </div>
+      <div className="absolute top-16 left-4 z-[5] rounded-md bg-[#0b1b33]/85 text-white text-[12px] px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
+        <b>3D 지형</b> · 마우스 <b>오른쪽 드래그</b>(또는 Ctrl+드래그)로 회전·기울기
+      </div>
+    </div>
+  );
+});
+
+export default SiteReview3D;

@@ -118,3 +118,24 @@ html, body {
     animation: none;
   }
 }
+
+/* 3D 지형 보기 — 지번 라벨 */
+.sr-3d-label {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(11, 27, 51, 0.82);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.sr-3d-label.is-selected {
+  background: #fff;
+  color: #0b1b33;
+}
+/* 3D 보기 중에는 아래 2D 지도의 컨트롤(확대/축척) 숨김 */
+.sr-3d-on .leaflet-control-container {
+  display: none;
+}
