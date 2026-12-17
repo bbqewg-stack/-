@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import Link from "next/link";
+import AppHeader from "@/components/AppHeader";
 import * as XLSX from "xlsx";
 
 interface PolygonData {
@@ -137,15 +137,7 @@ export default function HistoryPage() {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <header className="bg-blue-600 text-white px-4 py-3 flex items-center gap-3 shadow-md">
-        <Link
-          href="/"
-          className="text-xs bg-white text-blue-600 px-3 py-1.5 rounded font-medium hover:bg-blue-50 transition-colors"
-        >
-          ← 돌아가기
-        </Link>
-        <h1 className="text-base font-bold">분석 이력</h1>
-      </header>
+      <AppHeader title="분석 이력" subtitle="Analysis History" active="/history" />
 
       <main className="max-w-6xl mx-auto p-6">
         {/* 상단 액션 바 */}
