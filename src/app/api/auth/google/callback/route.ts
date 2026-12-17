@@ -56,8 +56,12 @@ export async function GET(req: NextRequest) {
   let user;
   try {
     user = await findUser(claims.email);
-  } catch {
-    return fail(req, "db");
+  } catch (e) {
+    // 진단용: 오류 종류만 노출 (접속 정보 제외)
+    const err = e as { code?: string; message?: string };
+    const detail = `${err.code ?? ""} ${(err.message ?? "").replace(/postgres(ql)?:\/\/\S+/g, "[url]")}`.trim().slice(0, 160);
+    console.error("[auth] findUser failed:", e);
+    return fail(req, "db", { detail });
   }
   if (!user) return fail(req, "denied", { email: claims.email });
 

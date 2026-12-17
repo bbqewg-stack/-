@@ -21,7 +21,7 @@ function safeNext(n?: string) {
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; email?: string; next?: string; logout?: string }>;
+  searchParams: Promise<{ error?: string; email?: string; next?: string; logout?: string; detail?: string }>;
 }) {
   const sp = await searchParams;
   const jar = await cookies();
@@ -91,6 +91,7 @@ export default async function LoginPage({
             <div className="mt-6 rounded-md bg-rose-50 ring-1 ring-rose-200 px-4 py-3 text-[13px] text-rose-700 leading-relaxed">
               {error}
               {sp.email && <div className="mt-1 font-medium">{sp.email}</div>}
+              {sp.detail && <div className="mt-2 text-[11px] font-mono text-rose-500 break-all">오류 코드: {sp.detail}</div>}
             </div>
           )}
 
