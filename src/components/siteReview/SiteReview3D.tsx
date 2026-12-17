@@ -200,6 +200,9 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
         pitch: PITCH,
         bearing: BEARING,
         maxPitch: 80,
+        // 오른쪽 드래그 회전·기울기 속도 (기본 0.8 / -0.5 → 천천히)
+        rotateSpeed: 0.3,
+        pitchSpeed: -0.22,
         attributionControl: { compact: true },
       });
       mapRef.current = map;

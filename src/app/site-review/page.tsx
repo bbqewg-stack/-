@@ -50,7 +50,7 @@ export default function SiteReviewPage() {
   const [lastRunInput, setLastRunInput] = useState<string | null>(null);
   const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
   const [view3d, setView3d] = useState(false);
-  const [exaggeration, setExaggeration] = useState(1.5);
+  const [exaggeration, setExaggeration] = useState(1);
   const map3dRef = useRef<SiteReview3DHandle>(null);
   const [tableOpen, setTableOpen] = useState(true);
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
@@ -502,14 +502,14 @@ export default function SiteReviewPage() {
               <span className="w-px bg-white/40 mx-1" />
               {view3d ? (
                 <div className="h-8 flex items-center rounded-md bg-white/95 shadow ring-1 ring-black/10 px-1 text-[12px]">
-                  <span className="px-2 text-slate-500">높이 과장</span>
+                  <span className="px-2 text-slate-500" title="완만한 지형의 굴곡·경사를 눈으로 잘 보이게 높이를 키워 표시합니다. 실제 비율은 1×입니다.">높이 강조</span>
                   {[1, 1.5, 2, 3].map(v => (
                     <button
                       key={v}
                       onClick={() => setExaggeration(v)}
                       className={`h-6 px-2 rounded font-medium tabular-nums ${exaggeration === v ? "bg-[#0b1b33] text-white" : "text-slate-700 hover:bg-slate-100"}`}
                     >
-                      {v}×
+                      {v === 1 ? "실제" : `${v}×`}
                     </button>
                   ))}
                 </div>
