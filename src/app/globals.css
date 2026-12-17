@@ -81,3 +81,40 @@ html, body {
   font-weight: 400;
   color: #cbd5e1;
 }
+
+/* 로그인 제목: 글자 위로 빛이 은은하게 지나가는 효과 */
+.shine-text {
+  background-image:
+    linear-gradient(105deg, transparent 42%, var(--shine-glow) 50%, transparent 58%),
+    var(--shine-base);
+  background-size: 250% 100%, 100% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine-sweep 7s ease-in-out infinite;
+  animation-delay: 1.2s;
+}
+.shine-white {
+  --shine-base: linear-gradient(90deg, #f8fafc, #d6dee9);
+  --shine-glow: #7dd3fc;
+}
+.shine-sky {
+  --shine-base: linear-gradient(90deg, #7dd3fc, #a5f3fc 55%, #ffffff);
+  --shine-glow: rgba(255, 255, 255, 0.95);
+  animation-delay: 1.45s;
+}
+@keyframes shine-sweep {
+  0% {
+    background-position: 100% 0, 0 0;
+  }
+  45%,
+  100% {
+    background-position: 0% 0, 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shine-text {
+    animation: none;
+  }
+}

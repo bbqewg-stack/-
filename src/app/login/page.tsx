@@ -83,11 +83,11 @@ export default async function LoginPage({
         <div className="relative z-10 flex flex-col w-full px-14 py-10 2xl:py-12 2xl:px-20">
           {/* 상단 로고 */}
           <header className="flex items-center gap-3">
-            <img src="/company-logo-white.png" alt="TNE" className="h-11 w-auto" />
-            <span className="mx-2 h-8 w-px bg-white/20" />
+            <img src="/company-logo-white.png" alt="TNE" className="h-14 2xl:h-16 w-auto" />
+            <span className="mx-3 h-10 w-px bg-white/20" />
             <div className="leading-tight">
-              <div className="text-[16px] font-semibold tracking-tight">(주)티앤이</div>
-              <div className="text-[12px] text-slate-400 tracking-wide">TNE Co., Ltd.</div>
+              <div className="text-[18px] 2xl:text-[19px] font-semibold tracking-tight">(주)티앤이</div>
+              <div className="mt-0.5 text-[13px] text-slate-400 tracking-wide">TNE Co., Ltd.</div>
             </div>
             <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[12.5px] text-slate-300">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -102,9 +102,9 @@ export default async function LoginPage({
               Solar Development Platform
             </div>
             <h1 className="mt-6 text-[46px] 2xl:text-[62px] font-bold leading-[1.15] tracking-[-0.02em]">
-              태양광 발전사업
+              <span className="shine-text shine-white">태양광 발전사업</span>
               <br />
-              <span className="bg-gradient-to-r from-sky-300 via-cyan-200 to-white bg-clip-text text-transparent">통합 분석 플랫폼</span>
+              <span className="shine-text shine-sky">통합 분석 플랫폼</span>
             </h1>
             <p className="mt-5 2xl:mt-6 text-[16px] 2xl:text-[18px] text-slate-400 leading-relaxed max-w-[560px]">
               부지 검토부터 용량 분석, 모듈 배치, 사업제안서까지
