@@ -4,6 +4,7 @@
 
 import { toTm, zoneForLon, type TmZone } from "./tm";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "./types";
+import type { Setback } from "./setback";
 
 type Ring = [number, number][];
 
@@ -15,6 +16,7 @@ const LAYERS = [
   { name: "NEIGHBOR", color: 8, desc: "주변필지" },
   { name: "NEIGHBOR_LABEL", color: 9, desc: "주변 지번" },
   { name: "FRAME", color: 5, desc: "검토범위 도곽" },
+  { name: "SETBACK", color: 30, desc: "부지경계 이격거리" },
   { name: "INFO", color: 7, desc: "도면 정보" },
 ];
 
@@ -113,7 +115,7 @@ export interface DxfResult {
   neighborCount: number;
 }
 
-export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200): DxfResult {
+export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200, setback: Setback | null = null): DxfResult {
   const targets = parcels.filter(p => p.status === "done" && p.geometry && p.verdict);
   const lons = targets.flatMap(p => rings(p.geometry!).flatMap(r => r.map(c => c[0])));
   const zone = zoneForLon(lons.reduce((s, v) => s + v, 0) / Math.max(1, lons.length));
@@ -157,8 +159,11 @@ export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], t
     if (clipped.length) nb.push({ n, rs: clipped });
   }
 
+  // 이격거리 범위 (선택 시)
+  const setbackRings = setback ? rings(setback.zone.geometry as GeoGeometry).map(proj) : [];
+
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
-  for (const b of boxes) {
+  for (const b of [...boxes, ...setbackRings.map(ringBox)]) {
     minx = Math.min(minx, b.minx); miny = Math.min(miny, b.miny);
     maxx = Math.max(maxx, b.maxx); maxy = Math.max(maxy, b.maxy);
   }
@@ -222,6 +227,12 @@ export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], t
   for (const b of boxes) {
     polyline([[b.minx, b.miny], [b.maxx, b.miny], [b.maxx, b.maxy], [b.minx, b.maxy]], "FRAME");
     text(b.minx + 2, b.miny + 2, 2, `검토 범위: 대상 필지 외곽 + ${bufferM}m`, "FRAME", false);
+  }
+
+  for (const r of setbackRings) polyline(r, "SETBACK");
+  if (setback && setbackRings.length) {
+    const top = setbackRings.flat().reduce((a, b) => (b[1] > a[1] ? b : a));
+    text(top[0], top[1] + 4, 3, `부지 경계 이격거리 ${setback.distance}m`, "SETBACK");
   }
 
   // 도면 정보 (좌측 상단 바깥)

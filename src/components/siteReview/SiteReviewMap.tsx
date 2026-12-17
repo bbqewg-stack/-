@@ -6,6 +6,7 @@ import type * as Leaflet from "leaflet";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { ELEVATION_SOURCE, getElevation } from "@/lib/siteReview/elevation";
 import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+import type { Setback } from "@/lib/siteReview/setback";
 
 export type MeasureMode = "none" | "distance" | "elevation";
 
@@ -14,6 +15,8 @@ export interface SiteReviewMapHandle {
   fitIds: (ids: string[]) => void;
   focus: (id: string) => void;
   clearMeasure: () => void;
+  /** 이격거리 범위 전체가 보이게 */
+  fitSetback: () => void;
 }
 
 interface Props {
@@ -23,6 +26,10 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   measureMode: MeasureMode;
+  /** 부지 외곽 이격거리 범위 */
+  setback?: Setback | null;
+  /** 이격 범위 안의 '대' 지목 주변 필지 */
+  residential?: NeighborParcel[];
 }
 
 interface Profile {
@@ -52,7 +59,7 @@ function shortJibun(label: string) {
 export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
 
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, residential = [] },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -63,6 +70,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const neighborLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const neighborLabelRef = useRef<Leaflet.LayerGroup | null>(null);
   const measureLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const setbackLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const setbackDataRef = useRef({ setback, residential });
+  setbackDataRef.current = { setback, residential };
   const polyById = useRef(new Map<string, Leaflet.GeoJSON>());
   const neighborData = useRef<{ jibun: string; center: Leaflet.LatLng }[]>([]);
   const onSelectRef = useRef(onSelect);
@@ -209,6 +219,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
 
       neighborLayerRef.current = L.layerGroup().addTo(map);
       neighborLabelRef.current = L.layerGroup().addTo(map);
+      setbackLayerRef.current = L.layerGroup().addTo(map);
       targetLayerRef.current = L.layerGroup().addTo(map);
       targetLabelRef.current = L.layerGroup().addTo(map);
       measureLayerRef.current = L.layerGroup().addTo(map);
@@ -252,6 +263,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       mapRef.current = map;
       readyRef.current = true;
       pendingRender.current();
+      renderSetback();
     });
 
     const onKey = (e: KeyboardEvent) => {
@@ -374,9 +386,49 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [neighbors, showNeighbors]);
 
+  // ── 이격거리 범위 ──
+  function renderSetback() {
+    const L = LRef.current, layer = setbackLayerRef.current;
+    if (!L || !layer) return;
+    layer.clearLayers();
+    const { setback, residential } = setbackDataRef.current;
+    if (!setback) return;
+    L.geoJSON(setback.zone as GeoJSON.Feature, {
+      interactive: false,
+      style: { color: "#f97316", weight: 2.5, dashArray: "8 6", fillColor: "#f97316", fillOpacity: 0.07 },
+    }).addTo(layer);
+    L.geoJSON(setback.outline as GeoJSON.Feature, {
+      interactive: false,
+      style: { color: "#fdba74", weight: 1.5, fill: false },
+    }).addTo(layer);
+    for (const n of residential) {
+      const g = L.geoJSON(n.geometry as GeoJSON.Geometry, {
+        style: { color: "#ef4444", weight: 2, fillColor: "#ef4444", fillOpacity: 0.45 },
+      });
+      g.bindTooltip(`${shortJibun(n.jibun)} · 지목 '대' (주택 가능성) · 이격 ${setback.distance}m 이내`, { sticky: true, className: "sr-tooltip" });
+      g.addTo(layer);
+    }
+    // 범위 북쪽 끝에 거리 표시
+    const b = L.geoJSON(setback.zone as GeoJSON.Feature).getBounds();
+    L.marker([b.getNorth(), b.getCenter().lng], {
+      interactive: false,
+      icon: L.divIcon({ className: "sr-setback-label", html: `<span>부지 경계 +${setback.distance}m</span>`, iconSize: [0, 0] }),
+    }).addTo(layer);
+  }
+
+  useEffect(() => {
+    renderSetback();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setback, residential]);
+
   useImperativeHandle(ref, () => ({
     fitAll() {
       this.fitIds([...polyById.current.keys()]);
+    },
+    fitSetback() {
+      const L = LRef.current, map = mapRef.current, sb = setbackDataRef.current.setback;
+      if (!L || !map || !sb) return;
+      map.fitBounds(L.geoJSON(sb.zone as GeoJSON.Feature).getBounds(), { padding: [40, 40], maxZoom: 18 });
     },
     fitIds(ids) {
       const L = LRef.current, map = mapRef.current;

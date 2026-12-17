@@ -8,6 +8,7 @@ import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { getElevation } from "@/lib/siteReview/elevation";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { createSunRaysLayer, type SunRaysData } from "./sunRaysLayer";
+import type { Setback } from "@/lib/siteReview/setback";
 
 export interface SiteReview3DHandle {
   fitAll: () => void;
@@ -15,6 +16,10 @@ export interface SiteReview3DHandle {
   focus: (id: string) => void;
   /** 일조 분석 지점으로 이동 (남쪽을 바라보는 시점 — 태양 궤적과 남측 능선이 한눈에 보이게) */
   flyToPoint: (lat: number, lng: number) => void;
+  /** 이격거리 범위 전체가 보이게 */
+  fitSetback: () => void;
+  /** 현재 3D 화면 캡처 (라벨 포함). cropRight: 오른쪽에서 잘라낼 CSS px (분석 패널 영역) */
+  capture: (cropRight?: number) => Promise<{ data: string; w: number; h: number } | null>;
 }
 
 interface Props {
@@ -31,6 +36,8 @@ interface Props {
   onPick?: (lat: number, lng: number) => void;
   /** 이 지점으로 카메라 이동 (남향 시점) */
   focusPoint?: { lat: number; lng: number } | null;
+  setback?: Setback | null;
+  residential?: NeighborParcel[];
 }
 
 const PITCH = 62;
@@ -51,10 +58,11 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, residential = [] },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<ML.Map | null>(null);
   const mlRef = useRef<typeof ML | null>(null);
   const markersRef = useRef<ML.Marker[]>([]);
@@ -73,8 +81,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   focusRef.current = focusPoint;
   const sunDataRef = useRef(sunRays);
   sunDataRef.current = sunRays;
-  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration });
-  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration };
+  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, residential });
+  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, residential };
 
   const fitBox = (box: Box, animate: boolean, maxZoom = 17.2) => {
     const map = mapRef.current;
@@ -96,7 +104,15 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const syncData = () => {
     const map = mapRef.current, ml = mlRef.current;
     if (!map || !ml || !readyRef.current) return;
-    const { parcels, neighbors, showNeighbors, selectedId } = dataRef.current;
+    const { parcels, neighbors, showNeighbors, selectedId, setback, residential } = dataRef.current;
+    const empty = { type: "FeatureCollection" as const, features: [] };
+    (map.getSource("setback") as ML.GeoJSONSource).setData(
+      setback ? { type: "FeatureCollection", features: [setback.zone as GeoJSON.Feature] } : empty,
+    );
+    (map.getSource("residential") as ML.GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: setback ? residential.map(n => ({ type: "Feature" as const, properties: {}, geometry: n.geometry as GeoJSON.Geometry })) : [],
+    });
 
     const features = parcels
       .filter(p => p.status === "done" && p.geometry && p.verdict)
@@ -176,6 +192,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
             },
             parcels: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
             neighbors: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+            setback: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+            residential: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
           },
           layers: [
             { id: "sat", type: "raster", source: "sat" },
@@ -187,6 +205,15 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
               minzoom: 14,
               paint: { "line-color": "#ffffff", "line-opacity": 0.55, "line-width": 0.8 },
             },
+            { id: "setback-fill", type: "fill", source: "setback", paint: { "fill-color": "#f97316", "fill-opacity": 0.08 } },
+            {
+              id: "setback-line",
+              type: "line",
+              source: "setback",
+              paint: { "line-color": "#f97316", "line-width": 3, "line-dasharray": [3, 2] },
+            },
+            { id: "residential-fill", type: "fill", source: "residential", paint: { "fill-color": "#ef4444", "fill-opacity": 0.5 } },
+            { id: "residential-line", type: "line", source: "residential", paint: { "line-color": "#ef4444", "line-width": 2 } },
             {
               id: "parcels-fill",
               type: "fill",
@@ -327,7 +354,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   useEffect(() => {
     syncData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parcels, neighbors, showNeighbors, selectedId]);
+  }, [parcels, neighbors, showNeighbors, selectedId, setback, residential]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -346,6 +373,56 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
     flyToPoint(lat, lng) {
       flyToPoint(lat, lng, true);
     },
+    fitSetback() {
+      const sb = dataRef.current.setback;
+      if (sb) fitBox(geomBox(sb.zone.geometry as GeoGeometry), true);
+    },
+    capture(cropRight = 0) {
+      const map = mapRef.current, root = rootRef.current;
+      if (!map || !root) return Promise.resolve(null);
+      return new Promise(resolve => {
+        map.once("render", () => {
+          try {
+            const src = map.getCanvas();
+            const scale = src.width / src.clientWidth;
+            // 오른쪽 패널 영역을 빼고, 분석 지점이 아래쪽 1/4 지점에 오도록 4:3으로 자름
+            const cw = src.clientWidth - (cropRight > 0 && src.clientWidth - cropRight > src.clientWidth * 0.45 ? cropRight : 0);
+            const ch = Math.min(src.clientHeight, cw * 0.75);
+            const fp = focusRef.current;
+            const py = fp ? map.project([fp.lng, fp.lat]).y : src.clientHeight / 2;
+            const oy = Math.max(0, Math.min(src.clientHeight - ch, py - ch * 0.75));
+            const out = document.createElement("canvas");
+            out.width = Math.round(cw * scale);
+            out.height = Math.round(ch * scale);
+            const ctx = out.getContext("2d")!;
+            ctx.drawImage(src, 0, oy * scale, out.width, out.height, 0, 0, out.width, out.height);
+            ctx.translate(0, -oy * scale);
+            // HTML 라벨(시각·지번)을 그대로 그려 넣음
+            const base = src.getBoundingClientRect();
+            for (const el of root.querySelectorAll<HTMLElement>(".sr-sun-label, .sr-3d-label")) {
+              if (el.style.display === "none") continue;
+              const r = el.getBoundingClientRect();
+              if (r.width === 0) continue;
+              const cs = getComputedStyle(el);
+              const x = (r.left - base.left) * scale, y = (r.top - base.top) * scale, w = r.width * scale, h = r.height * scale;
+              ctx.fillStyle = cs.backgroundColor;
+              ctx.beginPath();
+              ctx.roundRect(x, y, w, h, Math.min(h / 2, parseFloat(cs.borderRadius) * scale || 4 * scale));
+              ctx.fill();
+              ctx.fillStyle = cs.color;
+              ctx.font = `${cs.fontWeight} ${parseFloat(cs.fontSize) * scale}px ${cs.fontFamily}`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(el.textContent ?? "", x + w / 2, y + h / 2 + scale * 0.5);
+            }
+            resolve({ data: out.toDataURL("image/jpeg", 0.92), w: out.width, h: out.height });
+          } catch {
+            resolve(null);
+          }
+        });
+        map.triggerRepaint();
+      });
+    },
     focus(id) {
       const p = dataRef.current.parcels.find(q => q.id === id);
       if (p?.geometry) fitBox(geomBox(p.geometry), true, 18);
@@ -353,18 +430,20 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   }));
 
   return (
-    <div className="absolute inset-0">
+    <div ref={rootRef} className="absolute inset-0">
       {/* maplibre가 컨테이너에 position:relative를 지정하므로 별도 래퍼에 100% 크기로 둔다 */}
       <div className="absolute inset-0 bg-slate-900">
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
         <div ref={labelHostRef} className="absolute inset-0 pointer-events-none overflow-hidden z-[2]" />
       </div>
-      <div className="absolute top-16 left-4 z-[5] rounded-md bg-[#0b1b33]/85 text-white text-[12px] px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
+      {/* 안내·지형 배지: 툴바가 줄바꿈돼도 겹치지 않게 지도 하단(범례 오른쪽)에 둔다 */}
+      <div className="absolute bottom-8 left-[248px] z-[5] flex flex-col items-start gap-1.5 pointer-events-none">
+      <div className="rounded-md bg-[#0b1b33]/85 text-white text-[12px] px-3 py-1.5 shadow-lg">
         <b>3D 지형</b> · 마우스 <b>오른쪽 드래그</b>(또는 Ctrl+드래그)로 회전·기울기
       </div>
       {terrain && (
         <div
-          className={`absolute top-[106px] left-4 z-[5] rounded-md px-3 py-1.5 text-[12px] font-medium shadow-lg pointer-events-none flex items-center gap-2 ${
+          className={`rounded-md px-3 py-1.5 text-[12px] font-medium shadow-lg flex items-center gap-2 ${
             terrain === "precise" ? "bg-emerald-600 text-white" : terrain === "coarse" ? "bg-amber-500 text-white" : "bg-white/90 text-slate-600"
           }`}
         >
@@ -374,6 +453,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
           {terrain === "checking" && "지형 자료 확인 중…"}
         </div>
       )}
+      </div>
     </div>
   );
 });

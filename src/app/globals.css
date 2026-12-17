@@ -168,3 +168,17 @@ html, body {
   border: 3px solid #fff;
   box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.5), 0 0 14px rgba(251, 191, 36, 0.9);
 }
+
+/* 부지 경계 이격거리 라벨 */
+.sr-setback-label span {
+  position: absolute;
+  transform: translate(-50%, -130%);
+  white-space: nowrap;
+  padding: 2px 9px;
+  border-radius: 9999px;
+  background: #f97316;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}

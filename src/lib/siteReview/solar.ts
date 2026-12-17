@@ -306,3 +306,91 @@ export function incidenceAngle(sun: SunPos, mod: ModuleSetup) {
 export const fmtClock = (min: number | null) =>
   min === null ? "—" : `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(Math.round(min % 60)).padStart(2, "0")}`;
 export const fmtDuration = (min: number) => `${Math.floor(min / 60)}시간 ${String(Math.round(min % 60)).padStart(2, "0")}분`;
+
+// ───────────────────────── 시간대별 표 · 종합 의견 ─────────────────────────
+
+export interface HourlyRow {
+  hour: number;
+  alt: number;
+  az: number;
+  /** 해당 방위 지평선 고도(수목 포함 시 수목 기준) */
+  horizon: number;
+  /** 모듈 입사각(°), 90 이상이면 후면 */
+  incidence: number;
+  state: "lit" | "tree" | "terrain";
+}
+
+export function hourlyRows(
+  lat: number, lng: number, ymd: [number, number, number], terrain: Horizon, canopy: Horizon | null, mod: ModuleSetup,
+): HourlyRow[] {
+  const t0 = kstMidnightUtc(...ymd);
+  const rows: HourlyRow[] = [];
+  for (let h = 5; h <= 20; h++) {
+    const s = sunPosition(t0 + h * 3600000, lat, lng);
+    if (s.alt <= 0) continue;
+    const ht = horizonAt(terrain, s.az), hc = canopy ? horizonAt(canopy, s.az) : ht;
+    const top = Math.max(ht, hc);
+    rows.push({
+      hour: h, alt: s.alt, az: s.az, horizon: top, incidence: incidenceAngle(s, mod),
+      state: s.alt > top ? "lit" : s.alt > ht ? "tree" : "terrain",
+    });
+  }
+  return rows;
+}
+
+/** 방위각(북 0°, 시계방향) → 8방위 한글 */
+export function compass8(az: number) {
+  const names = ["북", "북동", "동", "남동", "남", "남서", "서", "북서"];
+  return names[Math.round((((az % 360) + 360) % 360) / 45) % 8];
+}
+
+/** 모듈 방위 표기: 180 → "정남", 165 → "정남에서 동쪽 15°" */
+export function moduleAzimuthLabel(az: number) {
+  const d = Math.round(az - 180);
+  if (d === 0) return "정남";
+  return `정남에서 ${d < 0 ? "동" : "서"}쪽 ${Math.abs(d)}°`;
+}
+
+export function lossGradeOf(v: number): "양호" | "보통" | "주의" {
+  return v < 0.03 ? "양호" : v < 0.08 ? "보통" : "주의";
+}
+
+/** 분석 결과 요약 문장 (패널 · 보고서 공용) */
+export function buildRemarks(o: {
+  annual: AnnualResult; annualTerrain: AnnualResult | null; day: DayResult; dayLabel: string;
+  treeOn: boolean; treeH: number; mod: ModuleSetup;
+}): string[] {
+  const { annual, annualTerrain, day, dayLabel, treeOn, treeH, mod } = o;
+  const p = (v: number) => `${(v * 100).toFixed(1)}%`;
+  const out: string[] = [];
+  const grade = lossGradeOf(annual.totalLoss);
+  out.push(
+    `연간 음영 손실률 ${p(annual.totalLoss)}(${grade}) — 주변 ${treeOn ? "지형·수목" : "지형"}에 의한 발전량 영향이 ${
+      grade === "양호" ? "작은 편입니다" : grade === "보통" ? "다소 있습니다" : "커서 배치 검토가 필요합니다"
+    }.`,
+  );
+  if (treeOn && annualTerrain) {
+    out.push(`수목 높이 ${treeH}m 가정 시 손실이 ${p(annual.totalLoss - annualTerrain.totalLoss)}p 늘어납니다 (지형만 ${p(annualTerrain.totalLoss)}). 인접 산림 정리 시 개선 여지가 있습니다.`);
+  }
+  if (day.rise !== null && day.set !== null) {
+    const astro = day.set - day.rise;
+    const ratio = astro > 0 ? Math.round((day.litMinutes / astro) * 100) : 0;
+    out.push(`${dayLabel} 일조시간 ${fmtDuration(day.litMinutes)} — 가조시간(${fmtDuration(astro)}) 대비 ${ratio}%, ${fmtClock(day.firstLit)}~${fmtClock(day.lastLit)} 일조.`);
+    const blocked = (from: number, to: number) => day.steps.filter(s => s.min >= from && s.min < to && !s.lit);
+    if (day.firstLit !== null && day.firstLit - day.rise >= 20) {
+      const b = blocked(day.rise, day.firstLit);
+      const az = b.reduce((s, x) => s + x.az, 0) / Math.max(1, b.length);
+      out.push(`오전: 일출 후 약 ${Math.round(day.firstLit - day.rise)}분간 ${compass8(az)}쪽 ${treeOn ? "능선·수목" : "능선"}에 가려집니다.`);
+    }
+    if (day.lastLit !== null && day.set - day.lastLit >= 20) {
+      const b = blocked(day.lastLit, day.set);
+      const az = b.reduce((s, x) => s + x.az, 0) / Math.max(1, b.length);
+      out.push(`오후: 일몰 전 약 ${Math.round(day.set - day.lastLit)}분간 ${compass8(az)}쪽 ${treeOn ? "능선·수목" : "능선"}에 가려집니다.`);
+    }
+  }
+  const net = annual.tiltGain * (1 - annual.totalLoss) - 1;
+  out.push(
+    `모듈 경사 ${mod.tilt}°·${moduleAzimuthLabel(mod.azimuth)} 설치 시 수평면 대비 일사량 ${annual.tiltGain >= 1 ? "+" : ""}${p(annual.tiltGain - 1)}, 음영 반영 시 ${net >= 0 ? "+" : ""}${p(net)}.`,
+  );
+  return out;
+}

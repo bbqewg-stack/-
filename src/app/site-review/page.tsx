@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
-import SolarPanel, { type SolarPoint } from "@/components/siteReview/SolarPanel";
+import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
+import { buildSetback, DEFAULT_SETBACK, residentialInSetback, SETBACK_DISTANCES } from "@/lib/siteReview/setback";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -145,6 +146,12 @@ export default function SiteReviewPage() {
   }, [parcels]);
 
   const selected = parcels.find(p => p.id === selectedId) ?? null;
+
+  // ── 부지 외곽 이격거리 (조례상 주거지 이격 확인용) ──
+  const [setbackOn, setSetbackOn] = useState(false);
+  const [setbackDist, setSetbackDist] = useState(DEFAULT_SETBACK);
+  const setback = useMemo(() => (setbackOn ? buildSetback(parcels, setbackDist) : null), [setbackOn, parcels, setbackDist]);
+  const residential = useMemo(() => (setback ? residentialInSetback(setback, neighbors) : []), [setback, neighbors]);
 
   useEffect(() => {
     if (fitToken) (view3d ? map3dRef.current : mapRef.current)?.fitAll();
@@ -319,7 +326,7 @@ export default function SiteReviewPage() {
 
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
-    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius);
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback);
     const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
     const a = document.createElement("a");
     a.href = url;
@@ -522,6 +529,8 @@ export default function SiteReviewPage() {
               selectedId={selectedId}
               onSelect={selectParcel}
               measureMode={measureMode}
+              setback={setback}
+              residential={residential}
             />
             {view3d && (
               <div className="absolute inset-0 z-[450]">
@@ -537,12 +546,14 @@ export default function SiteReviewPage() {
                   picking={solarOpen && solarPicking}
                   onPick={pickSolarPoint}
                   focusPoint={solarOpen ? activeSolarPoint : null}
+                  setback={setback}
+                  residential={residential}
                 />
               </div>
             )}
 
             {/* 지도 툴바 */}
-            <div className="absolute top-4 left-4 z-[500] flex gap-2">
+            <div className={`absolute top-4 left-4 z-[500] flex flex-wrap gap-2 ${solarOpen ? "right-[560px]" : "right-16"}`}>
               <MapButton onClick={() => (view3d ? map3dRef.current : mapRef.current)?.fitAll()} disabled={!stats.done}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
                   <circle cx="12" cy="12" r="7" />
@@ -594,6 +605,45 @@ export default function SiteReviewPage() {
                 </svg>
                 일조 분석
               </MapButton>
+              <div
+                className={`h-8 flex items-center rounded-md shadow-lg ring-1 text-[12px] font-medium overflow-hidden ${
+                  setbackOn ? "bg-orange-500 text-white ring-orange-500" : "bg-white/95 text-slate-700 ring-black/5"
+                }`}
+                title="대상 필지 외곽 경계(여러 필지는 합친 외곽)에서 직선거리 범위를 표시합니다 — 조례상 주거지 이격 확인용"
+              >
+                <button
+                  onClick={() => {
+                    if (!setbackOn) setTimeout(() => (view3d ? map3dRef.current : mapRef.current)?.fitSetback(), 50);
+                    setSetbackOn(v => !v);
+                  }}
+                  disabled={!stats.done}
+                  className={`h-full pl-2.5 pr-2 flex items-center disabled:opacity-40 ${setbackOn ? "hover:bg-orange-600" : "hover:bg-slate-50"}`}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                    <rect x="8" y="8" width="8" height="8" rx="1" />
+                    <rect x="3" y="3" width="18" height="18" rx="4" strokeDasharray="3 2.5" />
+                  </svg>
+                  이격거리
+                </button>
+                <select
+                  value={setbackDist}
+                  onChange={e => {
+                    setSetbackDist(Number(e.target.value));
+                    setSetbackOn(true);
+                    setTimeout(() => (view3d ? map3dRef.current : mapRef.current)?.fitSetback(), 50);
+                  }}
+                  disabled={!stats.done}
+                  className={`h-full pr-1.5 pl-1 font-semibold tabular-nums outline-none cursor-pointer border-l ${
+                    setbackOn ? "bg-orange-500 border-orange-400 text-white" : "bg-transparent border-slate-200 text-slate-800"
+                  }`}
+                >
+                  {SETBACK_DISTANCES.map(d => (
+                    <option key={d} value={d} className="text-slate-800 bg-white">
+                      {d >= 1000 ? `${d / 1000}km` : `${d}m`}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <span className="w-px bg-white/40 mx-1" />
               {view3d ? (
                 <div className="h-8 flex items-center rounded-md bg-white/95 shadow ring-1 ring-black/10 px-1 text-[12px]">
@@ -636,6 +686,28 @@ export default function SiteReviewPage() {
                 <span className="w-3.5 h-2.5 rounded-[2px] border border-white bg-slate-500" />
                 주변 필지
               </div>
+              {setback && (
+                <>
+                  <div className="border-t border-slate-200 my-1.5" />
+                  <div className="flex items-center gap-2">
+                    <span className="w-3.5 h-2.5 rounded-[2px] border-2 border-dashed border-orange-500 bg-orange-500/10" />
+                    부지 경계 +{setback.distance}m
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3.5 h-2.5 rounded-[2px] border border-red-500 bg-red-500/50" />
+                    범위 내 &apos;대&apos; 지목
+                    <b className={`tabular-nums ${residential.length ? "text-red-600" : "text-emerald-600"}`}>{residential.length}필지</b>
+                  </div>
+                  {setback.distance > radius && (
+                    <div className="max-w-[190px] text-[10.5px] leading-snug text-amber-700">
+                      주변 필지 반경({radius}m)까지만 집계됩니다
+                    </div>
+                  )}
+                  <div className="max-w-[190px] text-[10.5px] leading-snug text-slate-400">
+                    &apos;대&apos;는 주택 가능성 지표 · 실제 주거 여부는 위성영상으로 확인
+                  </div>
+                </>
+              )}
             </div>
 
             {/* 선택 필지 상세 */}
@@ -646,6 +718,7 @@ export default function SiteReviewPage() {
                 onTogglePick={() => setSolarPicking(v => !v)}
                 onClose={closeSolar}
                 onRays={setSunRays}
+                capture3d={() => map3dRef.current?.capture(SOLAR_PANEL_W + 70) ?? Promise.resolve(null)}
               />
             )}
             {solarOpen && solarPicking && (
