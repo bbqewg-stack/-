@@ -1,12 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeNext } from "@/lib/auth/session";
 
 const STATE_COOKIE = "tne_oauth_state";
-
-function safeNext(n: string | null): string {
-  // 오픈 리다이렉트 방지: 같은 사이트 내부 경로만 허용
-  if (!n || !n.startsWith("/") || n.startsWith("//") || n.startsWith("/api/auth")) return "/";
-  return n;
-}
 
 export async function GET(req: NextRequest) {
   const clientId = process.env.GOOGLE_CLIENT_ID;

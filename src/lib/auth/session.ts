@@ -77,3 +77,9 @@ export function cookieOptions(secure: boolean) {
 export function adminEmail(): string {
   return (process.env.ADMIN_EMAIL ?? "").trim().toLowerCase();
 }
+
+/** 로그인 후 이동 경로 검증 — 같은 사이트 내부 경로만 허용 (//, /\ 형태의 외부 이동 차단) */
+export function safeNext(n: string | null | undefined): string {
+  if (!n || !/^\/(?![\/\\])/.test(n) || /[\\\s]/.test(n) || n.startsWith("/api/auth")) return "/";
+  return n;
+}

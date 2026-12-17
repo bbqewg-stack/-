@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SESSION_COOKIE, cookieOptions, signSession } from "@/lib/auth/session";
+import { SESSION_COOKIE, cookieOptions, safeNext, signSession } from "@/lib/auth/session";
 import { findUser, touchLogin } from "@/lib/auth/users";
 
 const STATE_COOKIE = "tne_oauth_state";
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
   await touchLogin(user.email, claims.name ?? "").catch(() => {});
 
   const session = await signSession({ email: user.email, name, role: user.role });
-  const res = NextResponse.redirect(new URL(saved.next || "/", req.url));
+  const res = NextResponse.redirect(new URL(safeNext(saved.next), req.url));
   res.cookies.set(SESSION_COOKIE, session, cookieOptions(req.nextUrl.protocol === "https:"));
   res.cookies.delete(STATE_COOKIE);
   return res;

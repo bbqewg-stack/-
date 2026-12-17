@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE, verifySession } from "@/lib/auth/session";
+import { SESSION_COOKIE, safeNext, verifySession } from "@/lib/auth/session";
 
 export const metadata = { title: "로그인 · (주)티앤이 태양광 플랫폼" };
 
@@ -13,10 +13,6 @@ const ERRORS: Record<string, string> = {
   config: "로그인 설정이 완료되지 않았습니다. 관리자에게 문의하세요.",
   db: "사용자 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.",
 };
-
-function safeNext(n?: string) {
-  return n && n.startsWith("/") && !n.startsWith("//") ? n : "/";
-}
 
 export default async function LoginPage({
   searchParams,

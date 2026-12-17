@@ -8,7 +8,8 @@ const cache = new Map<string, Promise<Float32Array>>();
 async function loadTile(x: number, y: number): Promise<Float32Array> {
   const res = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${x}/${y}.png`);
   if (!res.ok) throw new Error(`terrain ${res.status}`);
-  const bmp = await createImageBitmap(await res.blob());
+  // 색 관리/알파 보정이 들어가면 표고 값이 왜곡되므로 원본 픽셀 그대로 디코딩
+  const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const canvas = new OffscreenCanvas(TILE, TILE);
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(bmp, 0, 0);
