@@ -7,11 +7,14 @@ import type * as ML from "maplibre-gl";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { getElevation } from "@/lib/siteReview/elevation";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+import { createSunRaysLayer, type SunRaysData } from "./sunRaysLayer";
 
 export interface SiteReview3DHandle {
   fitAll: () => void;
   fitIds: (ids: string[]) => void;
   focus: (id: string) => void;
+  /** 일조 분석 지점으로 이동 (남쪽을 바라보는 시점 — 태양 궤적과 남측 능선이 한눈에 보이게) */
+  flyToPoint: (lat: number, lng: number) => void;
 }
 
 interface Props {
@@ -21,6 +24,13 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   exaggeration: number;
+  /** 일조 분석 광선 (없으면 표시 안 함) */
+  sunRays?: SunRaysData | null;
+  /** 지점 선택 모드 — 지도 클릭 위치를 onPick으로 전달 */
+  picking?: boolean;
+  onPick?: (lat: number, lng: number) => void;
+  /** 이 지점으로 카메라 이동 (남향 시점) */
+  focusPoint?: { lat: number; lng: number } | null;
 }
 
 const PITCH = 62;
@@ -41,7 +51,7 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,6 +64,15 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const checkSeq = useRef(0);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const pickRef = useRef({ picking, onPick });
+  pickRef.current = { picking, onPick };
+  const labelHostRef = useRef<HTMLDivElement>(null);
+  const sunRef = useRef<ReturnType<typeof createSunRaysLayer> | null>(null);
+  const sunMarkerRef = useRef<ML.Marker | null>(null);
+  const focusRef = useRef(focusPoint);
+  focusRef.current = focusPoint;
+  const sunDataRef = useRef(sunRays);
+  sunDataRef.current = sunRays;
   const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration });
   dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration };
 
@@ -211,8 +230,14 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       map.on("load", () => {
         if (disposed) return;
         readyRef.current = true;
+        if (labelHostRef.current) {
+          sunRef.current = createSunRaysLayer(ml, labelHostRef.current);
+          map.addLayer(sunRef.current.layer);
+          syncSun();
+        }
         syncData();
-        fitBox(allBox(), false);
+        if (focusRef.current) flyToPoint(focusRef.current.lat, focusRef.current.lng, false);
+        else fitBox(allBox(), false);
       });
       const checkTerrain = () => {
         if (map.getZoom() < 12) return setTerrain(null);
@@ -224,7 +249,12 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
           .catch(() => seq === checkSeq.current && setTerrain(null));
       };
       map.on("moveend", checkTerrain);
+      map.on("click", e => {
+        const { picking, onPick } = pickRef.current;
+        if (picking && onPick) onPick(e.lngLat.lat, e.lngLat.lng);
+      });
       map.on("click", "parcels-fill", e => {
+        if (pickRef.current.picking) return;
         const id = e.features?.[0]?.properties?.id as string | undefined;
         if (id) onSelectRef.current(id);
       });
@@ -239,12 +269,58 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       ro?.disconnect();
       markersRef.current.forEach(m => m.remove());
       markersRef.current = [];
+      sunMarkerRef.current?.remove();
+      sunMarkerRef.current = null;
+      sunRef.current = null;
       mapRef.current?.remove();
       mapRef.current = null;
       readyRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const flyToPoint = (lat: number, lng: number, animate: boolean) => {
+    const map = mapRef.current;
+    if (!map) return;
+    // 오른쪽 분석 패널(약 400px)을 피해 지점을 화면 왼쪽 아래에 둔다
+    const cam = { center: [lng, lat] as [number, number], zoom: 16.2, pitch: 58, bearing: 180, offset: [-200, 70] as [number, number] };
+    if (animate) map.flyTo({ ...cam, duration: 1400, essential: true });
+    else map.easeTo({ ...cam, duration: 0 }); // jumpTo는 offset을 지원하지 않음
+  };
+
+  const focusKey = focusPoint ? `${focusPoint.lat},${focusPoint.lng}` : "";
+  useEffect(() => {
+    if (focusPoint && readyRef.current) flyToPoint(focusPoint.lat, focusPoint.lng, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey]);
+
+  // ── 일조 분석 광선 ──
+  const syncSun = () => {
+    const map = mapRef.current, ml = mlRef.current, d = sunDataRef.current;
+    if (!map || !ml || !readyRef.current) return;
+    sunRef.current?.setData(d);
+    if (!d) {
+      sunMarkerRef.current?.remove();
+      sunMarkerRef.current = null;
+      return;
+    }
+    if (!sunMarkerRef.current) {
+      const el = document.createElement("div");
+      el.className = "sr-sun-origin";
+      sunMarkerRef.current = new ml.Marker({ element: el, anchor: "center" });
+    }
+    sunMarkerRef.current.setLngLat([d.lng, d.lat]).addTo(map);
+  };
+
+  useEffect(() => {
+    syncSun();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sunRays]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) map.getCanvas().style.cursor = picking ? "crosshair" : "";
+  }, [picking]);
 
   useEffect(() => {
     syncData();
@@ -265,6 +341,9 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       for (const p of dataRef.current.parcels) if (ids.includes(p.id) && p.geometry) box = geomBox(p.geometry, box);
       fitBox(box, true);
     },
+    flyToPoint(lat, lng) {
+      flyToPoint(lat, lng, true);
+    },
     focus(id) {
       const p = dataRef.current.parcels.find(q => q.id === id);
       if (p?.geometry) fitBox(geomBox(p.geometry), true, 18);
@@ -276,6 +355,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       {/* maplibre가 컨테이너에 position:relative를 지정하므로 별도 래퍼에 100% 크기로 둔다 */}
       <div className="absolute inset-0 bg-slate-900">
         <div ref={containerRef} style={{ width: "100%", height: "100%" }} />
+        <div ref={labelHostRef} className="absolute inset-0 pointer-events-none overflow-hidden z-[2]" />
       </div>
       <div className="absolute top-16 left-4 z-[5] rounded-md bg-[#0b1b33]/85 text-white text-[12px] px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
         <b>3D 지형</b> · 마우스 <b>오른쪽 드래그</b>(또는 Ctrl+드래그)로 회전·기울기

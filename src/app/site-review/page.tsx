@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
+import SolarPanel, { type SolarPoint } from "@/components/siteReview/SolarPanel";
+import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -56,6 +58,11 @@ export default function SiteReviewPage() {
   const [view3d, setView3d] = useState(false);
   const [exaggeration, setExaggeration] = useState(1);
   const map3dRef = useRef<SiteReview3DHandle>(null);
+  // 일조·음영 분석
+  const [solarOpen, setSolarOpen] = useState(false);
+  const [solarPoint, setSolarPoint] = useState<SolarPoint | null>(null);
+  const [solarPicking, setSolarPicking] = useState(false);
+  const [sunRays, setSunRays] = useState<SunRaysData | null>(null);
   const [tableOpen, setTableOpen] = useState(true);
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
   // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
@@ -254,6 +261,40 @@ export default function SiteReviewPage() {
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
     const head = groups[0]?.region.split(" ").slice(-1)[0] ?? "부지";
     return `${head}_${stamp}`;
+  };
+
+  const parcelPoint = (p: ReviewParcel): SolarPoint | null => {
+    let lat = p.point?.lat, lng = p.point?.lng;
+    if ((lat === undefined || lng === undefined) && p.geometry) {
+      const b = geometryBounds(p.geometry);
+      lat = (b.miny + b.maxy) / 2;
+      lng = (b.minx + b.maxx) / 2;
+    }
+    if (lat === undefined || lng === undefined) return null;
+    return { lat, lng, label: p.refined ?? p.address };
+  };
+
+  const openSolar = () => {
+    if (solarOpen) return closeSolar();
+    const base = (selected?.status === "done" ? selected : null) ?? parcels.find(p => p.status === "done");
+    const pt = base ? parcelPoint(base) : null;
+    setMeasureMode("none");
+    setView3d(true);
+    setSolarOpen(true);
+    setTableOpen(false); // 분석 패널이 들어갈 수 있게 지도를 크게
+    setSolarPoint(pt);
+    setSolarPicking(!pt);
+  };
+
+  const closeSolar = () => {
+    setSolarOpen(false);
+    setSolarPicking(false);
+    setSunRays(null);
+  };
+
+  const pickSolarPoint = (lat: number, lng: number) => {
+    setSolarPoint({ lat, lng, label: `지정 지점 · ${lat.toFixed(5)}, ${lng.toFixed(5)}` });
+    setSolarPicking(false);
   };
 
   const changeRadius = (r: number) => {
@@ -482,6 +523,10 @@ export default function SiteReviewPage() {
                   selectedId={selectedId}
                   onSelect={selectParcel}
                   exaggeration={exaggeration}
+                  sunRays={solarOpen ? sunRays : null}
+                  picking={solarOpen && solarPicking}
+                  onPick={pickSolarPoint}
+                  focusPoint={solarOpen ? solarPoint : null}
                 />
               </div>
             )}
@@ -522,6 +567,7 @@ export default function SiteReviewPage() {
               <MapButton
                 onClick={() => {
                   setMeasureMode("none");
+                  if (view3d) closeSolar();
                   setView3d(v => !v);
                 }}
                 active={view3d}
@@ -530,6 +576,13 @@ export default function SiteReviewPage() {
                   <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5" />
                 </svg>
                 3D 보기
+              </MapButton>
+              <MapButton onClick={openSolar} active={solarOpen}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                </svg>
+                일조 분석
               </MapButton>
               <span className="w-px bg-white/40 mx-1" />
               {view3d ? (
@@ -576,7 +629,22 @@ export default function SiteReviewPage() {
             </div>
 
             {/* 선택 필지 상세 */}
-            {selected && selected.status === "done" && (
+            {solarOpen && (
+              <SolarPanel
+                point={solarPoint}
+                picking={solarPicking}
+                onTogglePick={() => setSolarPicking(v => !v)}
+                onClose={closeSolar}
+                onRays={setSunRays}
+              />
+            )}
+            {solarOpen && solarPicking && (
+              <div className="absolute top-16 left-1/2 -translate-x-1/2 z-[600] rounded-full bg-amber-400 text-slate-900 text-[12.5px] font-semibold px-4 py-1.5 shadow-lg pointer-events-none">
+                지도에서 일조 분석 지점을 클릭하세요
+              </div>
+            )}
+
+            {!solarOpen && selected && selected.status === "done" && (
               <DetailCard parcel={selected} onClose={() => setSelectedId(null)} />
             )}
 

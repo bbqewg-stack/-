@@ -139,3 +139,32 @@ html, body {
 .sr-3d-on .leaflet-control-container {
   display: none;
 }
+
+/* 일조 분석 3D 광선 라벨 */
+.sr-sun-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(251, 191, 36, 0.95);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  will-change: transform;
+}
+.sr-sun-label.is-shade {
+  background: rgba(100, 116, 139, 0.92);
+  color: #fff;
+}
+.sr-sun-origin {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.5), 0 0 14px rgba(251, 191, 36, 0.9);
+}

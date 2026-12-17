@@ -25,8 +25,8 @@ async function decode(res: Response): Promise<Grid> {
   return out;
 }
 
-function tile(precise: boolean, x: number, y: number): Promise<Grid | null> {
-  const z = precise ? PRECISE_Z : COARSE_Z;
+function tile(precise: boolean, x: number, y: number, zoom?: number): Promise<Grid | null> {
+  const z = precise ? PRECISE_Z : zoom ?? COARSE_Z;
   const k = `${precise ? "p" : "c"}/${z}/${x}/${y}`;
   let p = cache.get(k);
   if (!p) {
@@ -49,15 +49,15 @@ function tile(precise: boolean, x: number, y: number): Promise<Grid | null> {
   return p;
 }
 
-async function bilinear(precise: boolean, lat: number, lng: number): Promise<number> {
-  const n = 2 ** (precise ? PRECISE_Z : COARSE_Z);
+async function bilinear(precise: boolean, lat: number, lng: number, zoom?: number): Promise<number> {
+  const n = 2 ** (precise ? PRECISE_Z : zoom ?? COARSE_Z);
   const fx = ((lng + 180) / 360) * n * TILE;
   const r = (lat * Math.PI) / 180;
   const fy = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * TILE;
   const x0 = Math.floor(fx - 0.5), y0 = Math.floor(fy - 0.5);
   const tx = fx - 0.5 - x0, ty = fy - 0.5 - y0;
   const sample = async (px: number, py: number) => {
-    const t = await tile(precise, Math.floor(px / TILE), Math.floor(py / TILE));
+    const t = await tile(precise, Math.floor(px / TILE), Math.floor(py / TILE), zoom);
     return t ? t[(((py % TILE) + TILE) % TILE) * TILE + (((px % TILE) + TILE) % TILE)] : NaN;
   };
   const [a, b, c, d] = await Promise.all([sample(x0, y0), sample(x0 + 1, y0), sample(x0, y0 + 1), sample(x0 + 1, y0 + 1)]);
@@ -75,6 +75,11 @@ export async function getElevation(lat: number, lng: number): Promise<Elevation>
   const ph = await bilinear(true, lat, lng);
   if (Number.isFinite(ph)) return { h: ph, precise: true };
   return { h: await bilinear(false, lat, lng), precise: false };
+}
+
+/** 원거리 지형용 저해상도 표고 (AWS z12, 약 120m) — 수 km 밖 능선 확인용 */
+export async function getElevationFar(lat: number, lng: number): Promise<number> {
+  return bilinear(false, lat, lng, 12);
 }
 
 export const ELEVATION_SOURCE = {
