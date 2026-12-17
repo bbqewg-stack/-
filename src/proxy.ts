@@ -3,7 +3,7 @@ import { RECHECK_INTERVAL, SESSION_COOKIE, cookieOptions, nowSec, signSession, v
 import { findUser } from "@/lib/auth/users";
 
 // 로그인 없이 접근 가능한 경로
-const PUBLIC_PATHS = ["/login", "/api/auth/google/start", "/api/auth/google/callback", "/api/auth/logout"];
+const PUBLIC_PATHS = ["/login", "/api/auth/google/start", "/api/auth/google/callback", "/api/auth/logout", "/api/cron/keepalive"];
 
 function deny(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
