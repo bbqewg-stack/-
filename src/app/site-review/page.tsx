@@ -50,6 +50,8 @@ export default function SiteReviewPage() {
   const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
   const [tableOpen, setTableOpen] = useState(true);
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
+  // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
+  const [fitToken, setFitToken] = useState(0);
 
   const preview = useMemo(() => parseParcelText(input), [input]);
   const previewCount = preview.reduce((s, g) => s + g.parcels.length, 0);
@@ -116,6 +118,10 @@ export default function SiteReviewPage() {
   }, [parcels]);
 
   const selected = parcels.find(p => p.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (fitToken) mapRef.current?.fitAll();
+  }, [fitToken]);
 
   const filtered = useMemo(() => {
     if (filter === "전체") return parcels;
@@ -212,14 +218,17 @@ export default function SiteReviewPage() {
           next = { ...item, status: "error", error: "네트워크 오류" };
         }
         if (runIdRef.current !== runId) return;
+        const isFirstDone = next.status === "done" && ![...results.values()].some(r => r.status === "done");
         results.set(item.id, next);
         setParcels(prev => prev.map(p => (p.id === item.id ? next : p)));
+        // 첫 필지가 나오면 바로 그 위치로 이동 (조회 진행 상황을 지도에서 확인)
+        if (isFirstDone) setFitToken(t => t + 1);
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
     if (runIdRef.current !== runId) return;
     setRunning(false);
-    requestAnimationFrame(() => mapRef.current?.fitAll());
+    setFitToken(t => t + 1);
     loadNeighbors([...results.values()].filter(p => p.status === "done"), runId);
   }, [input, loadNeighbors, resolvedRegion]);
 
@@ -448,7 +457,12 @@ export default function SiteReviewPage() {
             {/* 지도 툴바 */}
             <div className="absolute top-4 left-4 z-[500] flex gap-2">
               <MapButton onClick={() => mapRef.current?.fitAll()} disabled={!stats.done}>
-                전체 보기
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <circle cx="12" cy="12" r="7" />
+                  <circle cx="12" cy="12" r="2" fill="currentColor" />
+                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                </svg>
+                검색 위치로
               </MapButton>
               <MapButton onClick={() => setShowNeighbors(v => !v)} active={showNeighbors}>
                 주변 필지 {NEIGHBOR_RADIUS_M}m
