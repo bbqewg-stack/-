@@ -96,7 +96,7 @@ export default async function LoginPage({
           </header>
 
           {/* 본문 */}
-          <div className="my-auto py-8 2xl:py-12 max-w-[640px] 2xl:max-w-[720px]">
+          <div className="my-auto py-8 2xl:py-12 max-w-[660px] 2xl:max-w-[820px]">
             <div className="flex items-center gap-3 text-[13.5px] font-semibold text-sky-400 tracking-[0.22em] uppercase">
               <span className="h-px w-8 bg-sky-400/60" />
               Solar Development Platform
@@ -106,30 +106,30 @@ export default async function LoginPage({
               <br />
               <span className="shine-text shine-sky">통합 분석 플랫폼</span>
             </h1>
-            <p className="mt-5 2xl:mt-6 text-[16px] 2xl:text-[18px] text-slate-400 leading-relaxed max-w-[560px]">
+            <p className="mt-5 2xl:mt-6 text-[16.5px] 2xl:text-[20px] text-slate-400 leading-relaxed max-w-[640px]">
               부지 검토부터 용량 분석, 모듈 배치, 사업제안서까지
               <br />
               사업 개발 전 과정을 하나의 플랫폼에서 관리합니다.
             </p>
 
-            <div className="mt-10 2xl:mt-12 grid grid-cols-2 gap-3 2xl:gap-4">
+            <div className="mt-10 2xl:mt-12 grid grid-cols-2 gap-3 2xl:gap-5">
               {MODULES.map(m => (
                 <div
                   key={m.no}
-                  className="group rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-sm px-5 py-4 2xl:px-6 2xl:py-5 hover:bg-white/[0.07] hover:border-sky-400/30 transition"
+                  className="group rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-sm px-5 py-4 2xl:px-7 2xl:py-6 hover:bg-white/[0.07] hover:border-sky-400/30 transition"
                 >
-                  <div className="flex items-center gap-4">
-                    <span className="w-11 h-11 rounded-lg bg-sky-400/10 ring-1 ring-sky-400/25 flex items-center justify-center text-sky-300">
-                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <div className="flex items-center gap-4 2xl:gap-5">
+                    <span className="shrink-0 w-11 h-11 2xl:w-14 2xl:h-14 rounded-lg 2xl:rounded-xl bg-sky-400/10 ring-1 ring-sky-400/25 flex items-center justify-center text-sky-300">
+                      <svg viewBox="0 0 24 24" className="w-[21px] h-[21px] 2xl:w-[26px] 2xl:h-[26px]" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                         {m.icon}
                       </svg>
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-2">
-                        <span className="text-[11px] font-bold text-sky-400/80 tabular-nums">{m.no}</span>
-                        <span className="text-[16.5px] font-semibold">{m.title}</span>
+                        <span className="text-[11px] 2xl:text-[12.5px] font-bold text-sky-400/80 tabular-nums">{m.no}</span>
+                        <span className="text-[17px] 2xl:text-[20px] font-semibold">{m.title}</span>
                       </div>
-                      <div className="mt-1 text-[13px] 2xl:text-[13.5px] text-slate-400 leading-snug 2xl:truncate">{m.desc}</div>
+                      <div className="mt-1 2xl:mt-1.5 text-[13.5px] 2xl:text-[15.5px] text-slate-400 leading-snug">{m.desc}</div>
                     </div>
                   </div>
                 </div>
