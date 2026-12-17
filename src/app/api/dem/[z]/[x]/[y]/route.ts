@@ -20,7 +20,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/dem/[z]/[x]
     const res = await fetch(`${origin}/${nums[0]}/${nums[1]}/${nums[2]}.png`, { signal: AbortSignal.timeout(8000) });
     if (res.status === 404) {
       // 자료 없는 지역: 짧게 캐시 (전국 자료 추가 후 갱신되도록)
-      return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=3600, s-maxage=86400" } });
+      return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=600, s-maxage=3600" } });
     }
     if (!res.ok) throw new Error(String(res.status));
     return new Response(res.body, {

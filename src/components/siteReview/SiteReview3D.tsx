@@ -2,9 +2,10 @@
 
 // 3D 지형 보기 — VWorld 위성영상 + 정밀 표고(국토지리정보원 등고선 기반, /api/terrain) 위에 검토 필지 표시
 import "maplibre-gl/dist/maplibre-gl.css";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type * as ML from "maplibre-gl";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
+import { getElevation } from "@/lib/siteReview/elevation";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 
 export interface SiteReview3DHandle {
@@ -48,6 +49,9 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const mlRef = useRef<typeof ML | null>(null);
   const markersRef = useRef<ML.Marker[]>([]);
   const readyRef = useRef(false);
+  // 화면 중앙 지점의 지형 자료 종류 (정밀 등고선 / 30m)
+  const [terrain, setTerrain] = useState<"checking" | "precise" | "coarse" | null>(null);
+  const checkSeq = useRef(0);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration });
@@ -207,6 +211,16 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
         syncData();
         fitBox(allBox(), false);
       });
+      const checkTerrain = () => {
+        if (map.getZoom() < 12) return setTerrain(null);
+        const c = map.getCenter();
+        const seq = ++checkSeq.current;
+        setTerrain("checking");
+        getElevation(c.lat, c.lng)
+          .then(r => seq === checkSeq.current && setTerrain(r.precise ? "precise" : "coarse"))
+          .catch(() => seq === checkSeq.current && setTerrain(null));
+      };
+      map.on("moveend", checkTerrain);
       map.on("click", "parcels-fill", e => {
         const id = e.features?.[0]?.properties?.id as string | undefined;
         if (id) onSelectRef.current(id);
@@ -263,6 +277,18 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       <div className="absolute top-16 left-4 z-[5] rounded-md bg-[#0b1b33]/85 text-white text-[12px] px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
         <b>3D 지형</b> · 마우스 <b>오른쪽 드래그</b>(또는 Ctrl+드래그)로 회전·기울기
       </div>
+      {terrain && (
+        <div
+          className={`absolute top-[106px] left-4 z-[5] rounded-md px-3 py-1.5 text-[12px] font-medium shadow-lg pointer-events-none flex items-center gap-2 ${
+            terrain === "precise" ? "bg-emerald-600 text-white" : terrain === "coarse" ? "bg-amber-500 text-white" : "bg-white/90 text-slate-600"
+          }`}
+        >
+          <span className={`w-2 h-2 rounded-full ${terrain === "checking" ? "bg-slate-400 animate-pulse" : "bg-white"}`} />
+          {terrain === "precise" && "정밀 지형 · 국토지리정보원 1:5,000 등고선"}
+          {terrain === "coarse" && "30m 지형 · 이 지역은 정밀 자료 없음 (참고용)"}
+          {terrain === "checking" && "지형 자료 확인 중…"}
+        </div>
+      )}
     </div>
   );
 });
