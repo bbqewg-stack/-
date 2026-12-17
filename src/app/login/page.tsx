@@ -80,55 +80,56 @@ export default async function LoginPage({
         <div className="absolute -bottom-48 -left-24 w-[520px] h-[520px] rounded-full bg-indigo-600/20 blur-[120px]" />
         <Contours />
 
-        <div className="relative z-10 flex flex-col w-full px-14 py-12 xl:px-20">
+        <div className="relative z-10 flex flex-col w-full px-14 py-10 2xl:py-12 2xl:px-20">
           {/* 상단 로고 */}
           <header className="flex items-center gap-3">
-            <img src="/company-logo.png" alt="TNE" className="h-9 w-auto bg-white rounded-md px-2 py-1" />
+            <img src="/company-logo-white.png" alt="TNE" className="h-11 w-auto" />
+            <span className="mx-2 h-8 w-px bg-white/20" />
             <div className="leading-tight">
-              <div className="text-[14px] font-semibold tracking-tight">(주)티앤이</div>
-              <div className="text-[11px] text-slate-400 tracking-wide">TNE Co., Ltd.</div>
+              <div className="text-[16px] font-semibold tracking-tight">(주)티앤이</div>
+              <div className="text-[12px] text-slate-400 tracking-wide">TNE Co., Ltd.</div>
             </div>
-            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-slate-300">
+            <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[12.5px] text-slate-300">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               임직원 전용 시스템
             </span>
           </header>
 
           {/* 본문 */}
-          <div className="my-auto py-12 max-w-[560px] xl:max-w-[620px]">
-            <div className="flex items-center gap-3 text-[12px] font-semibold text-sky-400 tracking-[0.22em] uppercase">
+          <div className="my-auto py-8 2xl:py-12 max-w-[640px] 2xl:max-w-[720px]">
+            <div className="flex items-center gap-3 text-[13.5px] font-semibold text-sky-400 tracking-[0.22em] uppercase">
               <span className="h-px w-8 bg-sky-400/60" />
               Solar Development Platform
             </div>
-            <h1 className="mt-5 text-[44px] xl:text-[50px] font-bold leading-[1.15] tracking-[-0.02em]">
+            <h1 className="mt-6 text-[46px] 2xl:text-[62px] font-bold leading-[1.15] tracking-[-0.02em]">
               태양광 발전사업
               <br />
               <span className="bg-gradient-to-r from-sky-300 via-cyan-200 to-white bg-clip-text text-transparent">통합 분석 플랫폼</span>
             </h1>
-            <p className="mt-5 text-[15px] text-slate-400 leading-relaxed max-w-[440px]">
+            <p className="mt-5 2xl:mt-6 text-[16px] 2xl:text-[18px] text-slate-400 leading-relaxed max-w-[560px]">
               부지 검토부터 용량 분석, 모듈 배치, 사업제안서까지
               <br />
               사업 개발 전 과정을 하나의 플랫폼에서 관리합니다.
             </p>
 
-            <div className="mt-12 grid grid-cols-2 gap-3">
+            <div className="mt-10 2xl:mt-12 grid grid-cols-2 gap-3 2xl:gap-4">
               {MODULES.map(m => (
                 <div
                   key={m.no}
-                  className="group rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-sm px-5 py-4 hover:bg-white/[0.07] hover:border-sky-400/30 transition"
+                  className="group rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-sm px-5 py-4 2xl:px-6 2xl:py-5 hover:bg-white/[0.07] hover:border-sky-400/30 transition"
                 >
-                  <div className="flex items-center gap-3">
-                    <span className="w-9 h-9 rounded-lg bg-sky-400/10 ring-1 ring-sky-400/25 flex items-center justify-center text-sky-300">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <div className="flex items-center gap-4">
+                    <span className="w-11 h-11 rounded-lg bg-sky-400/10 ring-1 ring-sky-400/25 flex items-center justify-center text-sky-300">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                         {m.icon}
                       </svg>
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-baseline gap-2">
-                        <span className="text-[10px] font-bold text-sky-400/80 tabular-nums">{m.no}</span>
-                        <span className="text-[14px] font-semibold">{m.title}</span>
+                        <span className="text-[11px] font-bold text-sky-400/80 tabular-nums">{m.no}</span>
+                        <span className="text-[16.5px] font-semibold">{m.title}</span>
                       </div>
-                      <div className="mt-0.5 text-[12px] text-slate-400 truncate">{m.desc}</div>
+                      <div className="mt-1 text-[13px] 2xl:text-[13.5px] text-slate-400 leading-snug 2xl:truncate">{m.desc}</div>
                     </div>
                   </div>
                 </div>
@@ -137,7 +138,7 @@ export default async function LoginPage({
           </div>
 
           {/* 하단 */}
-          <footer className="flex items-end justify-between gap-6 text-[11px] text-slate-500">
+          <footer className="flex items-end justify-between gap-6 text-[12.5px] text-slate-500">
             <div>
               <div className="text-slate-400">공간정보 출처</div>
               <div className="mt-1">국토교통부 VWorld · 국토지리정보원 · AWS Terrain Tiles</div>
@@ -154,8 +155,8 @@ export default async function LoginPage({
       >
         <div className="absolute inset-0 bg-gradient-to-b from-[#f3f6fa]/70 via-[#f3f6fa]/90 to-[#f3f6fa]" />
 
-        <div className="relative flex-1 flex items-center justify-center px-6 py-12">
-          <div className="w-full max-w-[420px]">
+        <div className="relative flex-1 flex items-center justify-center px-6 py-8 2xl:py-12">
+          <div className="w-full max-w-[480px]">
             <div className="lg:hidden flex items-center gap-2 mb-8">
               <img src="/company-logo.png" alt="TNE" className="h-8 w-auto" />
               <span className="text-[13px] font-semibold text-slate-700">(주)티앤이</span>
@@ -163,25 +164,25 @@ export default async function LoginPage({
 
             <div className="rounded-2xl bg-white shadow-[0_20px_60px_-20px_rgba(15,23,42,0.25)] ring-1 ring-slate-200/80 overflow-hidden">
               <div className="h-1 bg-gradient-to-r from-sky-500 via-cyan-400 to-indigo-500" />
-              <div className="px-9 pt-9 pb-8">
-                <div className="w-11 h-11 rounded-xl bg-[#08162b] flex items-center justify-center">
+              <div className="px-10 pt-10 pb-9">
+                <div className="w-12 h-12 rounded-xl bg-[#08162b] flex items-center justify-center">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <circle cx="12" cy="7" r="3" />
                     <path d="M12 1.5v1.2M17.5 7h1.2M5.3 7h1.2M15.9 3.1l.8-.8M7.3 2.3l.8.8" />
                     <path d="M3 21l2.5-8h13L21 21H3zM8.3 13l-1 8M15.7 13l1 8M4.2 17h15.6" />
                   </svg>
                 </div>
-                <h2 className="mt-6 text-[24px] font-bold tracking-tight text-slate-900">로그인</h2>
-                <p className="mt-1.5 text-[13.5px] text-slate-500">등록된 회사 구성원의 Google 계정으로 로그인하세요.</p>
+                <h2 className="mt-6 text-[28px] font-bold tracking-tight text-slate-900">로그인</h2>
+                <p className="mt-2 text-[15px] text-slate-500">등록된 회사 구성원의 Google 계정으로 로그인하세요.</p>
 
                 {sp.logout && !error && (
-                  <div className="mt-6 flex items-center gap-2 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-4 py-3 text-[13px] text-emerald-700">
+                  <div className="mt-6 flex items-center gap-2 rounded-lg bg-emerald-50 ring-1 ring-emerald-200 px-4 py-3 text-[14px] text-emerald-700">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12l5 5L20 7" /></svg>
                     안전하게 로그아웃되었습니다.
                   </div>
                 )}
                 {error && (
-                  <div className="mt-6 rounded-lg bg-rose-50 ring-1 ring-rose-200 px-4 py-3 text-[13px] text-rose-700 leading-relaxed">
+                  <div className="mt-6 rounded-lg bg-rose-50 ring-1 ring-rose-200 px-4 py-3 text-[14px] text-rose-700 leading-relaxed">
                     {error}
                     {sp.email && <div className="mt-1 font-medium">{sp.email}</div>}
                     {sp.detail && <div className="mt-2 text-[11px] font-mono text-rose-500 break-all">오류 코드: {sp.detail}</div>}
@@ -190,9 +191,9 @@ export default async function LoginPage({
 
                 <a
                   href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}
-                  className="mt-8 h-[52px] w-full flex items-center justify-center gap-3 rounded-xl bg-white ring-1 ring-slate-300 shadow-sm text-[14.5px] font-semibold text-slate-800 hover:bg-slate-50 hover:ring-slate-400 hover:shadow transition"
+                  className="mt-8 h-[56px] w-full flex items-center justify-center gap-3 rounded-xl bg-white ring-1 ring-slate-300 shadow-sm text-[16px] font-semibold text-slate-800 hover:bg-slate-50 hover:ring-slate-400 hover:shadow transition"
                 >
-                  <svg width="19" height="19" viewBox="0 0 48 48" aria-hidden>
+                  <svg width="21" height="21" viewBox="0 0 48 48" aria-hidden>
                     <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
                     <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
                     <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
@@ -201,7 +202,7 @@ export default async function LoginPage({
                   Google 계정으로 로그인
                 </a>
 
-                <ul className="mt-8 space-y-3 text-[12.5px] text-slate-600">
+                <ul className="mt-8 space-y-3.5 text-[14px] text-slate-600">
                   <Notice icon={<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" />}>
                     관리자가 <b className="font-semibold text-slate-800">승인한 계정</b>만 접속할 수 있습니다.
                   </Notice>
@@ -213,14 +214,14 @@ export default async function LoginPage({
                   </Notice>
                 </ul>
               </div>
-              <div className="px-9 py-4 bg-slate-50 border-t border-slate-200 text-[12px] text-slate-500 leading-relaxed">
+              <div className="px-10 py-4 bg-slate-50 border-t border-slate-200 text-[13.5px] text-slate-500 leading-relaxed">
                 계정 등록·권한 문의는 <span className="font-medium text-slate-700">시스템 관리자</span>에게 요청하세요.
               </div>
             </div>
           </div>
         </div>
 
-        <div className="relative pb-6 text-center text-[11px] text-slate-400">
+        <div className="relative pb-5 text-center text-[12.5px] text-slate-400">
           (주)티앤이 내부 업무용 시스템 · 무단 접근 및 자료 반출을 금합니다
         </div>
       </section>
@@ -231,7 +232,7 @@ export default async function LoginPage({
 function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <li className="flex items-start gap-2.5">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mt-[1px] shrink-0">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mt-[1px] shrink-0">
         {icon}
       </svg>
       <span>{children}</span>
