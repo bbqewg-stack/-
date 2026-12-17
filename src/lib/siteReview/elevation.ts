@@ -1,9 +1,10 @@
 // 지형 표고 조회 (Terrarium 인코딩 타일)
-// 1순위: 정밀 표고 — 국토지리정보원 연속수치지형도 등고선(1:5,000) 기반 z15 타일 (NEXT_PUBLIC_DEM_URL, 사내 NAS)
+// 1순위: 정밀 표고 — 국토지리정보원 연속수치지형도 등고선(1:5,000) 기반 z15 타일
+//        사내 NAS 원본을 /api/dem 이 중계·캐시 (원본 주소는 서버 환경변수 DEM_URL/NEXT_PUBLIC_DEM_URL)
 // 2순위: AWS Open Data Terrain Tiles z14 (약 30m, SRTM 등) — 정밀 자료가 없거나 서버에 접속되지 않을 때
 
 const TILE = 256;
-const PRECISE_URL = (process.env.NEXT_PUBLIC_DEM_URL ?? "").replace(/\/+$/, "");
+const PRECISE_URL = "/api/dem";
 const PRECISE_Z = 15;
 const COARSE_Z = 14;
 
@@ -32,7 +33,7 @@ function tile(precise: boolean, x: number, y: number): Promise<Grid | null> {
     const url = precise
       ? `${PRECISE_URL}/${z}/${x}/${y}.png`
       : `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-    p = fetch(url, { signal: AbortSignal.timeout(precise ? 5000 : 15000) })
+    p = fetch(url, { signal: AbortSignal.timeout(precise ? 10000 : 15000) })
       .then(res => {
         if (res.ok) return decode(res);
         if (precise) return null; // 정밀 자료 없는 지역 (404) → 30m 사용
@@ -71,10 +72,8 @@ export interface Elevation {
 
 /** 표고(m), 쌍선형 보간. 정밀 자료 우선, 없으면 30m 자료. */
 export async function getElevation(lat: number, lng: number): Promise<Elevation> {
-  if (PRECISE_URL) {
-    const h = await bilinear(true, lat, lng);
-    if (Number.isFinite(h)) return { h, precise: true };
-  }
+  const ph = await bilinear(true, lat, lng);
+  if (Number.isFinite(ph)) return { h: ph, precise: true };
   return { h: await bilinear(false, lat, lng), precise: false };
 }
 
