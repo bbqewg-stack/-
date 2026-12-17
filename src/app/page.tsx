@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import UserMenu from "@/components/UserMenu";
 import KakaoMap from "@/components/KakaoMap";
 import ResultPanel from "@/components/ResultPanel";
 
@@ -20,7 +21,7 @@ export default function Home() {
           <img src="/company-logo.png" alt="TNE" className="h-6 w-auto bg-white rounded px-1 py-0.5" />
           (주)티앤이 태양광 발전소 용량 분석 시뮬레이션
         </h1>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           <Link
             href="/panel-layout"
             className="text-xs bg-yellow-400 text-blue-900 px-3 py-1.5 rounded font-medium hover:bg-yellow-300 transition-colors"
@@ -39,6 +40,7 @@ export default function Home() {
           >
             분석 이력 보기
           </Link>
+          <UserMenu />
         </div>
       </header>
 

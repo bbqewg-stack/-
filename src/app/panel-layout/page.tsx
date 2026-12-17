@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
+import UserMenu from "@/components/UserMenu";
 import KakaoMap, { KakaoMapHandle } from "@/components/KakaoMap";
 import ModuleLayoutPanel from "@/components/ModuleLayoutPanel";
 import { ModuleConfig, DEFAULT_MODULE_CONFIG } from "@/lib/moduleLayout";
@@ -106,6 +107,7 @@ export default function LayoutPage() {
           >
             분석 이력
           </Link>
+          <UserMenu />
         </div>
       </header>
 

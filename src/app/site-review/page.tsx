@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
 import { GROUP_COLORS, type GeoGeometry, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
 
 const CONCURRENCY = 4;
-const NEIGHBOR_RADIUS_M = 300;
+const NEIGHBOR_RADIUS_M = 200;
 const PY = 0.3025;
 
 type Filter = "전체" | Verdict | "오류";
@@ -225,37 +225,12 @@ export default function SiteReviewPage() {
         precedence="default"
       />
 
-      {/* ── 상단 바 ── */}
-      <header className="h-14 shrink-0 bg-[#0b1b33] text-white flex items-center px-5 gap-6 border-b border-white/10">
-        <div className="flex items-center gap-3">
-          <img src="/company-logo.png" alt="TNE" className="h-7 w-auto bg-white rounded px-1.5 py-0.5" />
-          <div className="leading-tight">
-            <div className="text-[15px] font-semibold tracking-tight">태양광 부지 검토</div>
-            <div className="text-[11px] text-slate-400">Site Feasibility Screening</div>
-          </div>
-        </div>
-        <nav className="flex items-center h-full ml-4 text-[13px]">
-          {[
-            { href: "/", label: "용량 분석" },
-            { href: "/panel-layout", label: "모듈 배치도" },
-            { href: "/site-review", label: "부지 검토", active: true },
-            { href: "/history", label: "분석 이력" },
-          ].map(n => (
-            <Link
-              key={n.href}
-              href={n.href}
-              className={`h-full flex items-center px-4 border-b-2 transition-colors ${
-                n.active ? "border-sky-400 text-white font-semibold" : "border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              {n.label}
-            </Link>
-          ))}
-        </nav>
-        <div className="ml-auto text-[11px] text-slate-400">
-          데이터 출처 · 국토교통부 VWorld (연속지적도 · 토지특성 · 토지이용계획)
-        </div>
-      </header>
+      <AppHeader
+        title="태양광 부지 검토"
+        subtitle="Site Feasibility Screening"
+        active="/site-review"
+        right={<span className="text-[11px] text-slate-400">데이터 출처 · 국토교통부 VWorld</span>}
+      />
 
       <div className="flex-1 flex min-h-0">
         {/* ── 좌측 패널 ── */}
