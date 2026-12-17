@@ -10,7 +10,8 @@ import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteRe
 import { GROUP_COLORS, type GeoGeometry, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
 
 const CONCURRENCY = 4;
-const NEIGHBOR_RADIUS_M = 200;
+const NEIGHBOR_RADII = [50, 100, 150, 200, 250, 300];
+const DEFAULT_NEIGHBOR_RADIUS = 200;
 const PY = 0.3025;
 
 type Filter = "전체" | Verdict | "오류";
@@ -41,6 +42,9 @@ export default function SiteReviewPage() {
   const [parcels, setParcels] = useState<ReviewParcel[]>([]);
   const [neighbors, setNeighbors] = useState<NeighborParcel[]>([]);
   const [neighborState, setNeighborState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  // 주변 필지 반경 (지도 표시·CAD 검토 범위 공통)
+  const [radius, setRadius] = useState(DEFAULT_NEIGHBOR_RADIUS);
+  const radiusRef = useRef(DEFAULT_NEIGHBOR_RADIUS); // 반경은 changeRadius에서만 바뀜
   const [showNeighbors, setShowNeighbors] = useState(true);
   const [running, setRunning] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -133,8 +137,9 @@ export default function SiteReviewPage() {
     return parcels.filter(p => p.verdict === filter);
   }, [parcels, filter]);
 
-  // ── 주변 필지 (묶음별 범위 + 300m) ──
+  // ── 주변 필지 (묶음별 범위 + 선택 반경) ──
   const loadNeighbors = useCallback(async (list: ReviewParcel[], runId: number) => {
+    const radiusM = radiusRef.current;
     setNeighborState("loading");
     const targetPnus = new Set(list.map(p => p.pnu).filter(Boolean));
     const byGroup = new Map<number, ReviewParcel[]>();
@@ -151,8 +156,8 @@ export default function SiteReviewPage() {
         maxx = Math.max(maxx, b.maxx); maxy = Math.max(maxy, b.maxy);
       }
       const lat = (miny + maxy) / 2;
-      const dLat = NEIGHBOR_RADIUS_M / 111320;
-      const dLng = NEIGHBOR_RADIUS_M / (111320 * Math.cos((lat * Math.PI) / 180));
+      const dLat = radiusM / 111320;
+      const dLng = radiusM / (111320 * Math.cos((lat * Math.PI) / 180));
       const bbox = [minx - dLng, miny - dLat, maxx + dLng, maxy + dLat].map(n => n.toFixed(6)).join(",");
       try {
         const res = await fetch(`/api/site-review/neighbors?bbox=${bbox}`);
@@ -167,7 +172,7 @@ export default function SiteReviewPage() {
         failed = true;
       }
     }
-    if (runIdRef.current !== runId) return;
+    if (runIdRef.current !== runId || radiusRef.current !== radiusM) return;
     setNeighbors(out);
     setNeighborState(failed ? "error" : "done");
   }, []);
@@ -251,9 +256,19 @@ export default function SiteReviewPage() {
     return `${head}_${stamp}`;
   };
 
+  const changeRadius = (r: number) => {
+    setRadius(r);
+    radiusRef.current = r;
+    const done = parcels.filter(p => p.status === "done");
+    if (done.length && !running) {
+      setNeighbors([]);
+      loadNeighbors(done, runIdRef.current);
+    }
+  };
+
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
-    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, NEIGHBOR_RADIUS_M);
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius);
     const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
     const a = document.createElement("a");
     a.href = url;
@@ -482,11 +497,28 @@ export default function SiteReviewPage() {
                 검색 위치로
               </MapButton>
               <MapButton onClick={() => setShowNeighbors(v => !v)} active={showNeighbors}>
-                주변 필지 {NEIGHBOR_RADIUS_M}m
+                주변 필지
                 {neighborState === "loading" && <span className="ml-1.5 text-slate-400">불러오는 중</span>}
                 {neighborState === "done" && <span className="ml-1.5 text-slate-400 tabular-nums">{fmt(neighbors.length)}</span>}
                 {neighborState === "error" && <span className="ml-1.5 text-amber-600">일부 실패</span>}
               </MapButton>
+              <label
+                className="h-8 flex items-center gap-1 rounded-md bg-white/95 shadow-lg ring-1 ring-black/5 pl-2.5 pr-1 text-[12px] text-slate-500"
+                title="주변 필지 표시 범위 — CAD(DXF) 내보내기 검토 범위에도 같이 적용됩니다"
+              >
+                반경
+                <select
+                  value={radius}
+                  onChange={e => changeRadius(Number(e.target.value))}
+                  className="h-6 rounded bg-transparent font-semibold text-slate-800 tabular-nums outline-none cursor-pointer"
+                >
+                  {NEIGHBOR_RADII.map(r => (
+                    <option key={r} value={r}>
+                      {r}m
+                    </option>
+                  ))}
+                </select>
+              </label>
               <MapButton
                 onClick={() => {
                   setMeasureMode("none");
