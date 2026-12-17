@@ -6,7 +6,7 @@ import type * as Leaflet from "leaflet";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { ELEVATION_SOURCE, getElevation } from "@/lib/siteReview/elevation";
 import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
-import type { Setback } from "@/lib/siteReview/setback";
+import { BUILDING_KIND_LABEL, type Setback, type SetbackBuilding } from "@/lib/siteReview/setback";
 
 export type MeasureMode = "none" | "distance" | "elevation";
 
@@ -28,8 +28,8 @@ interface Props {
   measureMode: MeasureMode;
   /** 부지 외곽 이격거리 범위 */
   setback?: Setback | null;
-  /** 이격 범위 안의 '대' 지목 주변 필지 */
-  residential?: NeighborParcel[];
+  /** 이격 범위 안 건물 (용도 분류·거리) */
+  buildings?: SetbackBuilding[];
 }
 
 interface Profile {
@@ -59,7 +59,7 @@ function shortJibun(label: string) {
 export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
 
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, residential = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [] },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -71,8 +71,8 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const neighborLabelRef = useRef<Leaflet.LayerGroup | null>(null);
   const measureLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const setbackLayerRef = useRef<Leaflet.LayerGroup | null>(null);
-  const setbackDataRef = useRef({ setback, residential });
-  setbackDataRef.current = { setback, residential };
+  const setbackDataRef = useRef({ setback, buildings });
+  setbackDataRef.current = { setback, buildings };
   const polyById = useRef(new Map<string, Leaflet.GeoJSON>());
   const neighborData = useRef<{ jibun: string; center: Leaflet.LatLng }[]>([]);
   const onSelectRef = useRef(onSelect);
@@ -391,7 +391,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     const L = LRef.current, layer = setbackLayerRef.current;
     if (!L || !layer) return;
     layer.clearLayers();
-    const { setback, residential } = setbackDataRef.current;
+    const { setback, buildings } = setbackDataRef.current;
     if (!setback) return;
     L.geoJSON(setback.zone as GeoJSON.Feature, {
       interactive: false,
@@ -401,11 +401,18 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       interactive: false,
       style: { color: "#fdba74", weight: 1.5, fill: false },
     }).addTo(layer);
-    for (const n of residential) {
-      const g = L.geoJSON(n.geometry as GeoJSON.Geometry, {
-        style: { color: "#ef4444", weight: 2, fillColor: "#ef4444", fillOpacity: 0.45 },
-      });
-      g.bindTooltip(`${shortJibun(n.jibun)} · 지목 '대' (주택 가능성) · 이격 ${setback.distance}m 이내`, { sticky: true, className: "sr-tooltip" });
+    const STYLE = {
+      house: { color: "#dc2626", weight: 2, fillColor: "#ef4444", fillOpacity: 0.7 },
+      other: { color: "#f59e0b", weight: 1.5, fillColor: "#fbbf24", fillOpacity: 0.35 },
+      unknown: { color: "#94a3b8", weight: 1.2, fillColor: "#cbd5e1", fillOpacity: 0.3 },
+    } as const;
+    for (const b of buildings) {
+      const g = L.geoJSON(b.geometry as GeoJSON.Geometry, { style: STYLE[b.kind] });
+      const use = b.uses?.length ? b.uses.map(u => u.name).join(", ") : "건축물대장 정보 없음";
+      g.bindTooltip(
+        `<b>${BUILDING_KIND_LABEL[b.kind]}</b> · 경계에서 ${b.distance < 1 ? "0m (경계 내)" : `${Math.round(b.distance)}m`}<br>${b.name ? `${b.name} · ` : ""}${b.address}${b.floors ? ` · 지상 ${b.floors}층` : ""}<br><span style="opacity:.75">대장 용도(필지): ${use}</span>`,
+        { sticky: true, className: "sr-tooltip" },
+      );
       g.addTo(layer);
     }
     // 범위 북쪽 끝에 거리 표시
@@ -419,7 +426,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   useEffect(() => {
     renderSetback();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setback, residential]);
+  }, [setback, buildings]);
 
   useImperativeHandle(ref, () => ({
     fitAll() {

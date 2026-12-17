@@ -8,7 +8,7 @@ import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { getElevation } from "@/lib/siteReview/elevation";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { createSunRaysLayer, type SunRaysData } from "./sunRaysLayer";
-import type { Setback } from "@/lib/siteReview/setback";
+import type { Setback, SetbackBuilding } from "@/lib/siteReview/setback";
 
 export interface SiteReview3DHandle {
   fitAll: () => void;
@@ -37,7 +37,7 @@ interface Props {
   /** 이 지점으로 카메라 이동 (남향 시점) */
   focusPoint?: { lat: number; lng: number } | null;
   setback?: Setback | null;
-  residential?: NeighborParcel[];
+  buildings?: SetbackBuilding[];
 }
 
 const PITCH = 62;
@@ -58,7 +58,7 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, residential = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [] },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -81,8 +81,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   focusRef.current = focusPoint;
   const sunDataRef = useRef(sunRays);
   sunDataRef.current = sunRays;
-  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, residential });
-  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, residential };
+  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings });
+  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings };
 
   const fitBox = (box: Box, animate: boolean, maxZoom = 17.2) => {
     const map = mapRef.current;
@@ -104,14 +104,14 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const syncData = () => {
     const map = mapRef.current, ml = mlRef.current;
     if (!map || !ml || !readyRef.current) return;
-    const { parcels, neighbors, showNeighbors, selectedId, setback, residential } = dataRef.current;
+    const { parcels, neighbors, showNeighbors, selectedId, setback, buildings } = dataRef.current;
     const empty = { type: "FeatureCollection" as const, features: [] };
     (map.getSource("setback") as ML.GeoJSONSource).setData(
       setback ? { type: "FeatureCollection", features: [setback.zone as GeoJSON.Feature] } : empty,
     );
-    (map.getSource("residential") as ML.GeoJSONSource).setData({
+    (map.getSource("buildings") as ML.GeoJSONSource).setData({
       type: "FeatureCollection",
-      features: setback ? residential.map(n => ({ type: "Feature" as const, properties: {}, geometry: n.geometry as GeoJSON.Geometry })) : [],
+      features: setback ? buildings.map(b => ({ type: "Feature" as const, properties: { kind: b.kind }, geometry: b.geometry as GeoJSON.Geometry })) : [],
     });
 
     const features = parcels
@@ -193,7 +193,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
             parcels: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
             neighbors: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
             setback: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
-            residential: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+            buildings: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
           },
           layers: [
             { id: "sat", type: "raster", source: "sat" },
@@ -212,8 +212,21 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
               source: "setback",
               paint: { "line-color": "#f97316", "line-width": 3, "line-dasharray": [3, 2] },
             },
-            { id: "residential-fill", type: "fill", source: "residential", paint: { "fill-color": "#ef4444", "fill-opacity": 0.5 } },
-            { id: "residential-line", type: "line", source: "residential", paint: { "line-color": "#ef4444", "line-width": 2 } },
+            {
+              id: "buildings-fill",
+              type: "fill",
+              source: "buildings",
+              paint: {
+                "fill-color": ["match", ["get", "kind"], "house", "#ef4444", "other", "#fbbf24", "#cbd5e1"],
+                "fill-opacity": ["match", ["get", "kind"], "house", 0.75, 0.4],
+              },
+            },
+            {
+              id: "buildings-line",
+              type: "line",
+              source: "buildings",
+              paint: { "line-color": ["match", ["get", "kind"], "house", "#dc2626", "other", "#f59e0b", "#94a3b8"], "line-width": 1.5 },
+            },
             {
               id: "parcels-fill",
               type: "fill",
@@ -354,7 +367,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   useEffect(() => {
     syncData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parcels, neighbors, showNeighbors, selectedId, setback, residential]);
+  }, [parcels, neighbors, showNeighbors, selectedId, setback, buildings]);
 
   useEffect(() => {
     const map = mapRef.current;

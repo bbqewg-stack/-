@@ -6,7 +6,7 @@ import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/componen
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
-import { buildSetback, DEFAULT_SETBACK, residentialInSetback, SETBACK_DISTANCES } from "@/lib/siteReview/setback";
+import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -151,7 +151,28 @@ export default function SiteReviewPage() {
   const [setbackOn, setSetbackOn] = useState(false);
   const [setbackDist, setSetbackDist] = useState(DEFAULT_SETBACK);
   const setback = useMemo(() => (setbackOn ? buildSetback(parcels, setbackDist) : null), [setbackOn, parcels, setbackDist]);
-  const residential = useMemo(() => (setback ? residentialInSetback(setback, neighbors) : []), [setback, neighbors]);
+  // 범위 내 건물 (도로명주소 건물 외곽 + 건축물대장 주용도)
+  const bldgKey = setback ? setbackBbox(setback) : "";
+  const [bldgData, setBldgData] = useState<{ key: string; list: RawBuilding[]; ok: boolean; truncated?: boolean }>({ key: "", list: [], ok: true });
+  useEffect(() => {
+    if (!bldgKey) return;
+    let cancelled = false;
+    fetch(`/api/site-review/buildings?bbox=${bldgKey}`)
+      .then(r => r.json())
+      .then(d => !cancelled && setBldgData({ key: bldgKey, list: d.buildings ?? [], ok: !!d.ok, truncated: d.truncated }))
+      .catch(() => !cancelled && setBldgData({ key: bldgKey, list: [], ok: false }));
+    return () => {
+      cancelled = true;
+    };
+  }, [bldgKey]);
+  const bldgLoading = !!bldgKey && bldgData.key !== bldgKey;
+  const buildings = useMemo(
+    () => (setback && bldgData.key === bldgKey ? classifyBuildings(setback, bldgData.list) : []),
+    [setback, bldgData, bldgKey],
+  );
+  const houses = buildings.filter(b => b.kind === "house");
+  // 가까운 주택 목록: 같은 주소의 여러 동은 하나로 (가장 가까운 거리)
+  const nearestHouses = houses.filter((h, i) => houses.findIndex(x => x.address === h.address) === i).slice(0, 3);
 
   useEffect(() => {
     if (fitToken) (view3d ? map3dRef.current : mapRef.current)?.fitAll();
@@ -326,7 +347,7 @@ export default function SiteReviewPage() {
 
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
-    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback);
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings);
     const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
     const a = document.createElement("a");
     a.href = url;
@@ -530,7 +551,7 @@ export default function SiteReviewPage() {
               onSelect={selectParcel}
               measureMode={measureMode}
               setback={setback}
-              residential={residential}
+              buildings={buildings}
             />
             {view3d && (
               <div className="absolute inset-0 z-[450]">
@@ -547,7 +568,7 @@ export default function SiteReviewPage() {
                   onPick={pickSolarPoint}
                   focusPoint={solarOpen ? activeSolarPoint : null}
                   setback={setback}
-                  residential={residential}
+                  buildings={buildings}
                 />
               </div>
             )}
@@ -693,18 +714,43 @@ export default function SiteReviewPage() {
                     <span className="w-3.5 h-2.5 rounded-[2px] border-2 border-dashed border-orange-500 bg-orange-500/10" />
                     부지 경계 +{setback.distance}m
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-3.5 h-2.5 rounded-[2px] border border-red-500 bg-red-500/50" />
-                    범위 내 &apos;대&apos; 지목
-                    <b className={`tabular-nums ${residential.length ? "text-red-600" : "text-emerald-600"}`}>{residential.length}필지</b>
-                  </div>
-                  {setback.distance > radius && (
-                    <div className="max-w-[190px] text-[10.5px] leading-snug text-amber-700">
-                      주변 필지 반경({radius}m)까지만 집계됩니다
-                    </div>
+                  {bldgLoading ? (
+                    <div className="text-slate-400">범위 내 건물 확인 중…</div>
+                  ) : !bldgData.ok ? (
+                    <div className="text-amber-700">건물 정보를 불러오지 못했습니다</div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3.5 h-2.5 rounded-[2px] border border-red-600 bg-red-500/70" />
+                        주택 (건축물대장)
+                        <b className={`ml-auto tabular-nums ${houses.length ? "text-red-600" : "text-emerald-600"}`}>{houses.length}동</b>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3.5 h-2.5 rounded-[2px] border border-amber-500 bg-amber-400/40" />
+                        기타 건물
+                        <b className="ml-auto tabular-nums text-slate-700">{buildings.filter(b => b.kind === "other").length}동</b>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-3.5 h-2.5 rounded-[2px] border border-slate-400 bg-slate-300/40" />
+                        용도 미확인
+                        <b className="ml-auto tabular-nums text-slate-500">{buildings.filter(b => b.kind === "unknown").length}동</b>
+                      </div>
+                      {houses.length > 0 && (
+                        <div className="mt-1 rounded bg-red-50 ring-1 ring-red-100 px-2 py-1.5 max-w-[220px]">
+                          <div className="font-semibold text-red-700 text-[11px]">가까운 주택</div>
+                          {nearestHouses.map((h, i) => (
+                            <div key={i} className="flex justify-between gap-2 text-[10.5px] text-slate-600">
+                              <span className="truncate">{h.name || h.address}</span>
+                              <b className="tabular-nums text-slate-800 shrink-0">{h.distance < 1 ? "경계 내" : `${Math.round(h.distance)}m`}</b>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {bldgData.truncated && <div className="max-w-[220px] text-[10.5px] text-amber-700">건물이 많아 일부만 표시됩니다</div>}
+                    </>
                   )}
-                  <div className="max-w-[190px] text-[10.5px] leading-snug text-slate-400">
-                    &apos;대&apos;는 주택 가능성 지표 · 실제 주거 여부는 위성영상으로 확인
+                  <div className="max-w-[220px] text-[10.5px] leading-snug text-slate-400">
+                    도로명주소 건물 기준 · 미등록 건물은 위성영상으로 확인
                   </div>
                 </>
               )}

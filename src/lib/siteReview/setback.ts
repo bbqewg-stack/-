@@ -3,9 +3,10 @@
 import buffer from "@turf/buffer";
 import union from "@turf/union";
 import booleanIntersects from "@turf/boolean-intersects";
+import pointToPolygonDistance from "@turf/point-to-polygon-distance";
 import { featureCollection, feature } from "@turf/helpers";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
-import type { NeighborParcel, ReviewParcel } from "./types";
+import type { ReviewParcel } from "./types";
 
 export const SETBACK_DISTANCES = [100, 200, 300, 500, 1000];
 export const DEFAULT_SETBACK = 200;
@@ -37,20 +38,66 @@ export function buildSetback(parcels: ReviewParcel[], distance: number): Setback
   }
 }
 
-/** 지번 라벨("109-3 대", "산12임")에서 지목 약어 추출 */
-export function jimokOf(jibun: string) {
-  const m = jibun.replace(/\s+/g, "").match(/[가-힣]+$/);
-  return m ? m[0].replace(/^산/, "") : "";
+export interface RawBuilding {
+  pnu: string;
+  address: string;
+  name: string;
+  floors: number;
+  geometry: Polygon | MultiPolygon;
+  /** 해당 필지 건축물대장 주용도 (null: 조회 실패, []: 대장 없음) */
+  uses: { name: string; code: string }[] | null;
 }
 
-/** 이격 범위 안에 걸치는 주변 필지 중 지목이 '대'(대지)인 필지 — 주택이 있을 가능성이 높은 곳 */
-export function residentialInSetback(setback: Setback, neighbors: NeighborParcel[]) {
-  return neighbors.filter(n => {
-    if (jimokOf(n.jibun) !== "대") return false;
+export type BuildingKind = "house" | "other" | "unknown";
+
+export interface SetbackBuilding extends RawBuilding {
+  kind: BuildingKind;
+  /** 부지 외곽 경계로부터 직선거리(m), 경계 안이면 0 */
+  distance: number;
+}
+
+/** 주거용 = 건축물대장 주용도 단독주택(01000)·공동주택(02000) */
+const isHouseUse = (code: string) => code.startsWith("01") || code.startsWith("02");
+
+export const BUILDING_KIND_LABEL: Record<BuildingKind, string> = {
+  house: "주택",
+  other: "기타 건물",
+  unknown: "용도 미확인",
+};
+
+/** 이격 범위 안 건물만 골라 용도 분류 + 부지 경계까지 거리 (가까운 순) */
+export function classifyBuildings(setback: Setback, raw: RawBuilding[]): SetbackBuilding[] {
+  const out: SetbackBuilding[] = [];
+  for (const b of raw) {
+    const f = feature(b.geometry);
     try {
-      return booleanIntersects(setback.zone, feature(n.geometry as Polygon | MultiPolygon));
+      if (!booleanIntersects(setback.zone, f)) continue;
     } catch {
-      return false;
+      continue;
     }
-  });
+    let distance = Infinity;
+    const visit = (c: unknown): void => {
+      if (Array.isArray(c) && typeof c[0] === "number") {
+        const d = pointToPolygonDistance(c as [number, number], setback.outline, { units: "meters" });
+        distance = Math.min(distance, Math.max(0, d));
+      } else if (Array.isArray(c)) c.forEach(visit);
+    };
+    visit(b.geometry.coordinates);
+    const kind: BuildingKind = !b.uses || b.uses.length === 0 ? "unknown" : b.uses.some(u => isHouseUse(u.code)) ? "house" : "other";
+    out.push({ ...b, kind, distance: Number.isFinite(distance) ? distance : 0 });
+  }
+  return out.sort((a, b) => a.distance - b.distance);
+}
+
+/** 이격 범위를 덮는 조회 범위 (minLng,minLat,maxLng,maxLat) */
+export function setbackBbox(setback: Setback) {
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  const visit = (c: unknown): void => {
+    if (Array.isArray(c) && typeof c[0] === "number") {
+      const [x, y] = c as number[];
+      minx = Math.min(minx, x); miny = Math.min(miny, y); maxx = Math.max(maxx, x); maxy = Math.max(maxy, y);
+    } else if (Array.isArray(c)) c.forEach(visit);
+  };
+  visit(setback.zone.geometry.coordinates);
+  return [minx, miny, maxx, maxy].map(n => n.toFixed(6)).join(",");
 }

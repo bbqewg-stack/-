@@ -4,7 +4,7 @@
 
 import { toTm, zoneForLon, type TmZone } from "./tm";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "./types";
-import type { Setback } from "./setback";
+import type { Setback, SetbackBuilding } from "./setback";
 
 type Ring = [number, number][];
 
@@ -17,6 +17,8 @@ const LAYERS = [
   { name: "NEIGHBOR_LABEL", color: 9, desc: "주변 지번" },
   { name: "FRAME", color: 5, desc: "검토범위 도곽" },
   { name: "SETBACK", color: 30, desc: "부지경계 이격거리" },
+  { name: "BLDG_HOUSE", color: 1, desc: "주택(건축물대장)" },
+  { name: "BLDG_OTHER", color: 40, desc: "기타 건물" },
   { name: "INFO", color: 7, desc: "도면 정보" },
 ];
 
@@ -115,7 +117,7 @@ export interface DxfResult {
   neighborCount: number;
 }
 
-export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200, setback: Setback | null = null): DxfResult {
+export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200, setback: Setback | null = null, buildings: SetbackBuilding[] = []): DxfResult {
   const targets = parcels.filter(p => p.status === "done" && p.geometry && p.verdict);
   const lons = targets.flatMap(p => rings(p.geometry!).flatMap(r => r.map(c => c[0])));
   const zone = zoneForLon(lons.reduce((s, v) => s + v, 0) / Math.max(1, lons.length));
@@ -233,6 +235,15 @@ export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], t
   if (setback && setbackRings.length) {
     const top = setbackRings.flat().reduce((a, b) => (b[1] > a[1] ? b : a));
     text(top[0], top[1] + 4, 3, `부지 경계 이격거리 ${setback.distance}m`, "SETBACK");
+    for (const b of buildings) {
+      const layer = b.kind === "house" ? "BLDG_HOUSE" : "BLDG_OTHER";
+      const rs = rings(b.geometry as GeoGeometry).map(proj);
+      rs.forEach(r => polyline(r, layer));
+      if (b.kind === "house" && rs[0]) {
+        const [x, y] = centroid(rs[0]);
+        text(x, y, 1.5, `주택 ${Math.round(b.distance)}m`, layer);
+      }
+    }
   }
 
   // 도면 정보 (좌측 상단 바깥)
