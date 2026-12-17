@@ -58,3 +58,21 @@ html, body {
   border-color: #0ea5e9;
   box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.2);
 }
+.sr-measuring .leaflet-container,
+.sr-measuring.leaflet-container {
+  cursor: crosshair !important;
+}
+.sr-measure-label span {
+  position: absolute;
+  transform: translate(10px, -50%);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #0b1b33;
+  color: #7dd3fc;
+  font: 600 11px/1.5 "Pretendard Variable", sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.sr-measure-label.is-elev span {
+  color: #fdba74;
+}

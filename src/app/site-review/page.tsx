@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
-import SiteReviewMap, { SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
+import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -13,6 +13,12 @@ const NEIGHBOR_RADIUS_M = 200;
 const PY = 0.3025;
 
 type Filter = "전체" | Verdict | "오류";
+
+interface Resolution {
+  status: "loading" | "ok" | "ambiguous" | "none";
+  candidates: string[];
+  chosen?: string;
+}
 
 const fmt = (n: number, d = 0) => n.toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: d });
 
@@ -41,9 +47,48 @@ export default function SiteReviewPage() {
   const mapRef = useRef<SiteReviewMapHandle>(null);
   const runIdRef = useRef(0);
   const [lastRunInput, setLastRunInput] = useState<string | null>(null);
+  const [measureMode, setMeasureMode] = useState<MeasureMode>("none");
+  const [tableOpen, setTableOpen] = useState(true);
+  const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
 
   const preview = useMemo(() => parseParcelText(input), [input]);
   const previewCount = preview.reduce((s, g) => s + g.parcels.length, 0);
+
+  // ── 행정구역 자동완성: 생략·약칭 주소를 정식 법정동으로 확인 ──
+  useEffect(() => {
+    const pending = [...new Set(preview.map(g => g.region))].filter(r => r && !resolutions[r]);
+    if (pending.length === 0) return;
+    const t = setTimeout(async () => {
+      setResolutions(prev => ({ ...prev, ...Object.fromEntries(pending.map(r => [r, { status: "loading", candidates: [] } as Resolution])) }));
+      const entries = await Promise.all(
+        pending.map(async r => {
+          try {
+            const d = await (await fetch(`/api/site-review/resolve?region=${encodeURIComponent(r)}`)).json();
+            const cands: string[] = (d.candidates ?? []).map((c: { title: string }) => c.title);
+            const res: Resolution =
+              cands.length === 1 ? { status: "ok", candidates: cands } : cands.length > 1 ? { status: "ambiguous", candidates: cands } : { status: "none", candidates: [] };
+            return [r, res] as const;
+          } catch {
+            return [r, { status: "none", candidates: [] } as Resolution] as const;
+          }
+        })
+      );
+      setResolutions(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+    }, 500);
+    return () => clearTimeout(t);
+  }, [preview, resolutions]);
+
+  const resolvedRegion = useCallback(
+    (region: string) => {
+      const r = resolutions[region];
+      if (r?.chosen) return r.chosen;
+      if (r?.status === "ok") return r.candidates[0];
+      return region;
+    },
+    [resolutions]
+  );
+  const unresolvedAmbiguous = preview.filter(g => resolutions[g.region]?.status === "ambiguous" && !resolutions[g.region]?.chosen);
+  const resolving = preview.some(g => g.region && (!resolutions[g.region] || resolutions[g.region].status === "loading"));
 
   const groups = useMemo(() => {
     const map = new Map<number, { index: number; region: string; items: ReviewParcel[] }>();
@@ -120,9 +165,10 @@ export default function SiteReviewPage() {
   // ── 조회 실행 ──
   const run = useCallback(async () => {
     const parsed = parseParcelText(input);
-    const list: ReviewParcel[] = parsed.flatMap(g =>
-      g.parcels.map(p => ({ ...p, status: "pending" as const }))
-    );
+    const list: ReviewParcel[] = parsed.flatMap(g => {
+      const region = resolvedRegion(g.region);
+      return g.parcels.map(p => ({ ...p, region, address: `${region} ${p.jibun}`.trim(), status: "pending" as const }));
+    });
     if (list.length === 0) return;
 
     const runId = ++runIdRef.current;
@@ -175,7 +221,7 @@ export default function SiteReviewPage() {
     setRunning(false);
     requestAnimationFrame(() => mapRef.current?.fitAll());
     loadNeighbors([...results.values()].filter(p => p.status === "done"), runId);
-  }, [input, loadNeighbors]);
+  }, [input, loadNeighbors, resolvedRegion]);
 
   const selectParcel = (id: string | null) => {
     setSelectedId(id);
@@ -283,6 +329,10 @@ export default function SiteReviewPage() {
                         묶음 {g.index + 1} · {g.region || "행정구역 미지정"}
                         <span className="ml-auto text-slate-400 tabular-nums">{g.parcels.length}</span>
                       </div>
+                      <RegionStatus
+                        res={resolutions[g.region]}
+                        onChoose={v => setResolutions(prev => ({ ...prev, [g.region]: { ...prev[g.region], chosen: v } }))}
+                      />
                       <div className="mt-1 text-[11px] text-slate-500 leading-5 tabular-nums break-all">
                         {g.parcels.map(p => p.jibun).join(", ")}
                       </div>
@@ -293,10 +343,16 @@ export default function SiteReviewPage() {
 
               <button
                 onClick={run}
-                disabled={running || previewCount === 0}
+                disabled={running || previewCount === 0 || unresolvedAmbiguous.length > 0 || resolving}
                 className="mt-4 w-full h-10 rounded-md bg-[#0b1b33] text-white text-[13px] font-semibold tracking-tight hover:bg-[#13294b] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
               >
-                {running ? `조회 중… ${stats.finished}/${stats.total}` : "필지 조회 및 검토 실행"}
+                {running
+                  ? `조회 중… ${stats.finished}/${stats.total}`
+                  : unresolvedAmbiguous.length > 0
+                  ? "행정구역을 선택하세요"
+                  : resolving
+                  ? "행정구역 확인 중…"
+                  : "필지 조회 및 검토 실행"}
               </button>
               {running && (
                 <div className="mt-2 h-1 rounded-full bg-slate-200 overflow-hidden">
@@ -386,6 +442,7 @@ export default function SiteReviewPage() {
               showNeighbors={showNeighbors}
               selectedId={selectedId}
               onSelect={selectParcel}
+              measureMode={measureMode}
             />
 
             {/* 지도 툴바 */}
@@ -399,6 +456,16 @@ export default function SiteReviewPage() {
                 {neighborState === "done" && <span className="ml-1.5 text-slate-400 tabular-nums">{fmt(neighbors.length)}</span>}
                 {neighborState === "error" && <span className="ml-1.5 text-amber-600">일부 실패</span>}
               </MapButton>
+              <span className="w-px bg-white/40 mx-1" />
+              <MapButton onClick={() => setMeasureMode(m => (m === "distance" ? "none" : "distance"))} active={measureMode === "distance"}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5"><path d="M3 17l6-6 4 4 8-8M3 21h18" /></svg>
+                거리·종단 측정
+              </MapButton>
+              <MapButton onClick={() => setMeasureMode(m => (m === "elevation" ? "none" : "elevation"))} active={measureMode === "elevation"}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5"><path d="M3 20l6-10 4 6 3-4 5 8z" /></svg>
+                표고 확인
+              </MapButton>
+              <MapButton onClick={() => { mapRef.current?.clearMeasure(); setMeasureMode("none"); }}>측정 지우기</MapButton>
             </div>
 
             {/* 범례 */}
@@ -432,9 +499,19 @@ export default function SiteReviewPage() {
           </div>
 
           {/* 결과 테이블 */}
-          <div className="flex-1 min-h-[220px] flex flex-col bg-white border-t border-slate-200">
+          <div className={`${tableOpen ? "flex-1 min-h-[220px]" : "flex-none"} flex flex-col bg-white border-t border-slate-200`}>
             <div className="h-11 shrink-0 flex items-center px-4 gap-4 border-b border-slate-200">
-              <div className="text-[13px] font-semibold text-slate-800">필지별 검토 결과</div>
+              <button
+                onClick={() => setTableOpen(v => !v)}
+                className="flex items-center gap-2 text-[13px] font-semibold text-slate-800 hover:text-sky-700"
+                title={tableOpen ? "결과표 접기 (지도 크게 보기)" : "결과표 펼치기"}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className={`transition-transform ${tableOpen ? "" : "rotate-180"}`}>
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+                필지별 검토 결과
+                {!tableOpen && <span className="text-[11px] font-normal text-slate-400">펼치기</span>}
+              </button>
               <div className="flex items-center gap-1 text-[12px]">
                 {(["전체", "가능", "검토필요", "불가", "오류"] as Filter[]).map(f => {
                   const n =
@@ -471,7 +548,7 @@ export default function SiteReviewPage() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-auto">
+            <div className={`flex-1 overflow-auto ${tableOpen ? "" : "hidden"}`}>
               <table className="w-full text-[12px] border-separate border-spacing-0">
                 <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
                   <tr className="[&>th]:h-9 [&>th]:px-3 [&>th]:font-medium [&>th]:text-left [&>th]:border-b [&>th]:border-slate-200 [&>th]:whitespace-nowrap">
@@ -559,6 +636,30 @@ export default function SiteReviewPage() {
 }
 
 // ─────────────────────────────────────────────
+
+function RegionStatus({ res, onChoose }: { res?: Resolution; onChoose: (v: string) => void }) {
+  if (!res || res.status === "loading") return <div className="mt-1 text-[11px] text-slate-400">행정구역 확인 중…</div>;
+  if (res.status === "ok") return <div className="mt-1 text-[11px] text-emerald-700">✓ {res.candidates[0]}</div>;
+  if (res.status === "none") return <div className="mt-1 text-[11px] text-slate-400">정식 행정구역 미확인 — 입력값 그대로 조회</div>;
+  return (
+    <div className="mt-1.5">
+      <select
+        value={res.chosen ?? ""}
+        onChange={e => onChoose(e.target.value)}
+        className={`w-full h-8 rounded-md border px-2 text-[12px] ${res.chosen ? "border-slate-300 text-slate-800" : "border-amber-400 bg-amber-50 text-amber-800"}`}
+      >
+        <option value="" disabled>
+          같은 이름이 {res.candidates.length}곳 있습니다 — 선택하세요
+        </option>
+        {res.candidates.map(c => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 function SectionTitle({ step, title }: { step: string; title: string }) {
   return (

@@ -1,15 +1,19 @@
 "use client";
 
 import "leaflet/dist/leaflet.css";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
+import { ELEVATION_NOTE, getElevation } from "@/lib/siteReview/elevation";
 import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+
+export type MeasureMode = "none" | "distance" | "elevation";
 
 export interface SiteReviewMapHandle {
   fitAll: () => void;
   fitIds: (ids: string[]) => void;
   focus: (id: string) => void;
+  clearMeasure: () => void;
 }
 
 interface Props {
@@ -18,20 +22,35 @@ interface Props {
   showNeighbors: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  measureMode: MeasureMode;
+}
+
+interface Profile {
+  total: number;
+  points: { d: number; h: number }[];
+  start: number;
+  end: number;
+  min: number;
+  max: number;
+  ascent: number;
+  descent: number;
 }
 
 const LABEL_MIN_ZOOM = 16;
 const NEIGHBOR_LABEL_MIN_ZOOM = 18;
 const NEIGHBOR_MIN_ZOOM = 15;
 const NEIGHBOR_LABEL_CAP = 500;
+const MEASURE_COLOR = "#38bdf8";
 
 function shortJibun(label: string) {
   // "109-3 답" → "109-3답" (지번+지목 약어)
   return label.replace(/\s+/g, "");
 }
 
+export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
+
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -41,16 +60,123 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const targetLabelRef = useRef<Leaflet.LayerGroup | null>(null);
   const neighborLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const neighborLabelRef = useRef<Leaflet.LayerGroup | null>(null);
+  const measureLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const polyById = useRef(new Map<string, Leaflet.GeoJSON>());
   const neighborData = useRef<{ jibun: string; center: Leaflet.LatLng }[]>([]);
   const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
   const readyRef = useRef(false);
   const pendingRender = useRef<() => void>(() => {});
+  const modeRef = useRef<MeasureMode>(measureMode);
+  const showNeighborsRef = useRef(showNeighbors);
+
+  // 진행 중인 거리 측정
+  const draft = useRef<{ pts: Leaflet.LatLng[]; line: Leaflet.Polyline | null; rubber: Leaflet.Polyline | null; tip: Leaflet.Tooltip | null }>({
+    pts: [], line: null, rubber: null, tip: null,
+  });
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+
+  useEffect(() => {
+    onSelectRef.current = onSelect;
+    showNeighborsRef.current = showNeighbors;
+  });
+
+  // ── 측정 함수 ──
+  const cancelDraft = () => {
+    const d = draft.current;
+    d.rubber?.remove();
+    d.tip?.remove();
+    if (d.pts.length < 2) d.line?.remove();
+    draft.current = { pts: [], line: null, rubber: null, tip: null };
+  };
+
+  const vertexLabel = (L: typeof Leaflet, at: Leaflet.LatLng, html: string, layer: Leaflet.LayerGroup) =>
+    L.marker(at, { interactive: false, icon: L.divIcon({ className: "sr-measure-label", html: `<span>${html}</span>`, iconSize: [0, 0] }) }).addTo(layer);
+
+  const addDistancePoint = (ll: Leaflet.LatLng) => {
+    const L = LRef.current, map = mapRef.current, layer = measureLayerRef.current;
+    if (!L || !map || !layer) return;
+    const d = draft.current;
+    const last = d.pts[d.pts.length - 1];
+    // 더블클릭 시 같은 지점이 중복 추가되는 것 방지
+    if (last && map.latLngToContainerPoint(last).distanceTo(map.latLngToContainerPoint(ll)) < 4) return;
+    d.pts.push(ll);
+    if (!d.line) d.line = L.polyline([], { color: MEASURE_COLOR, weight: 3, interactive: false }).addTo(layer);
+    d.line.setLatLngs(d.pts);
+    L.circleMarker(ll, { radius: 4, color: "#fff", weight: 2, fillColor: MEASURE_COLOR, fillOpacity: 1, interactive: false }).addTo(layer);
+    const total = d.pts.reduce((s, p, i) => (i ? s + map.distance(d.pts[i - 1], p) : 0), 0);
+    vertexLabel(L, ll, d.pts.length === 1 ? "시작" : fmtDist(total), layer);
+  };
+
+  const finishDistance = async () => {
+    const map = mapRef.current;
+    const pts = [...draft.current.pts];
+    draft.current.rubber?.remove();
+    draft.current.tip?.remove();
+    draft.current = { pts: [], line: null, rubber: null, tip: null };
+    if (!map || pts.length < 2) return;
+
+    // 경로를 따라 등간격 표본 → 종단면
+    const segs = pts.slice(1).map((p, i) => map.distance(pts[i], p));
+    const total = segs.reduce((a, b) => a + b, 0);
+    const n = Math.min(80, Math.max(12, Math.ceil(total / 8)));
+    const samples: { d: number; lat: number; lng: number }[] = [];
+    for (let k = 0; k <= n; k++) {
+      let target = (total * k) / n, i = 0;
+      while (i < segs.length - 1 && target > segs[i]) target -= segs[i++];
+      const t = segs[i] ? Math.min(1, target / segs[i]) : 0;
+      samples.push({
+        d: (total * k) / n,
+        lat: pts[i].lat + (pts[i + 1].lat - pts[i].lat) * t,
+        lng: pts[i].lng + (pts[i + 1].lng - pts[i].lng) * t,
+      });
+    }
+    setProfileLoading(true);
+    setProfile(null);
+    try {
+      const hs = await Promise.all(samples.map(s => getElevation(s.lat, s.lng)));
+      const points = samples.map((s, i) => ({ d: s.d, h: hs[i] }));
+      let ascent = 0, descent = 0;
+      for (let i = 1; i < hs.length; i++) {
+        const dh = hs[i] - hs[i - 1];
+        if (dh > 0) ascent += dh; else descent -= dh;
+      }
+      setProfile({ total, points, start: hs[0], end: hs[hs.length - 1], min: Math.min(...hs), max: Math.max(...hs), ascent, descent });
+    } catch {
+      setProfile(null);
+    } finally {
+      setProfileLoading(false);
+    }
+  };
+
+  const addElevationPoint = async (ll: Leaflet.LatLng) => {
+    const L = LRef.current, layer = measureLayerRef.current;
+    if (!L || !layer) return;
+    L.circleMarker(ll, { radius: 5, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 1, interactive: false }).addTo(layer);
+    const label = vertexLabel(L, ll, "표고 조회 중…", layer);
+    try {
+      const h = await getElevation(ll.lat, ll.lng);
+      label.setIcon(L.divIcon({ className: "sr-measure-label is-elev", html: `<span>EL. ${h.toFixed(1)} m</span>`, iconSize: [0, 0] }));
+    } catch {
+      label.setIcon(L.divIcon({ className: "sr-measure-label", html: `<span>표고 조회 실패</span>`, iconSize: [0, 0] }));
+    }
+  };
+
+  const handleMeasureClick = (ll: Leaflet.LatLng) => {
+    if (modeRef.current === "distance") addDistancePoint(ll);
+    else if (modeRef.current === "elevation") addElevationPoint(ll);
+  };
+
+  const clearMeasure = () => {
+    cancelDraft();
+    measureLayerRef.current?.clearLayers();
+    setProfile(null);
+  };
 
   // ── 초기화 ──
   useEffect(() => {
     let disposed = false;
+    let ro: ResizeObserver | null = null;
     import("leaflet").then(L => {
       if (disposed || !containerRef.current || mapRef.current) return;
       LRef.current = L;
@@ -80,6 +206,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       neighborLabelRef.current = L.layerGroup().addTo(map);
       targetLayerRef.current = L.layerGroup().addTo(map);
       targetLabelRef.current = L.layerGroup().addTo(map);
+      measureLayerRef.current = L.layerGroup().addTo(map);
 
       const syncZoomClass = () => {
         const z = map.getZoom();
@@ -93,20 +220,62 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       };
       map.on("zoomend", syncZoomClass);
       map.on("moveend", () => renderNeighborLabels());
-      map.on("click", () => onSelectRef.current(null));
+      map.on("click", e => {
+        if (modeRef.current === "none") onSelectRef.current(null);
+        else handleMeasureClick(e.latlng);
+      });
+      map.on("dblclick", () => {
+        if (modeRef.current === "distance") finishDistance();
+      });
+      map.on("mousemove", e => {
+        const d = draft.current;
+        if (modeRef.current !== "distance" || d.pts.length === 0) return;
+        const last = d.pts[d.pts.length - 1];
+        if (!d.rubber) d.rubber = L.polyline([], { color: MEASURE_COLOR, weight: 2, dashArray: "6 6", interactive: false }).addTo(measureLayerRef.current!);
+        d.rubber.setLatLngs([last, e.latlng]);
+        const total = d.pts.reduce((s, p, i) => (i ? s + map.distance(d.pts[i - 1], p) : 0), 0) + map.distance(last, e.latlng);
+        if (!d.tip) d.tip = L.tooltip({ permanent: true, direction: "right", offset: [12, 0], className: "sr-tooltip" });
+        d.tip.setLatLng(e.latlng).setContent(`${fmtDist(total)} · 더블클릭으로 완료`);
+        if (!map.hasLayer(d.tip)) d.tip.addTo(map);
+      });
       syncZoomClass();
+
+      // 결과표 접기/펼치기 등으로 컨테이너 크기가 바뀌면 지도 다시 맞춤
+      ro = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+      ro.observe(containerRef.current);
 
       mapRef.current = map;
       readyRef.current = true;
       pendingRender.current();
     });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cancelDraft();
+      if (e.key === "Enter" && modeRef.current === "distance") finishDistance();
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
       disposed = true;
+      ro?.disconnect();
+      window.removeEventListener("keydown", onKey);
       mapRef.current?.remove();
       mapRef.current = null;
       readyRef.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ── 측정 모드 전환 ──
+  useEffect(() => {
+    modeRef.current = measureMode;
+    const map = mapRef.current;
+    if (!map) return;
+    cancelDraft();
+    if (measureMode === "distance") map.doubleClickZoom.disable();
+    else map.doubleClickZoom.enable();
+    containerRef.current?.classList.toggle("sr-measuring", measureMode !== "none");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measureMode]);
 
   // ── 주변 필지 라벨: 고배율에서 화면 안의 것만 그림 ──
   function renderNeighborLabels() {
@@ -125,8 +294,6 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       }).addTo(layer);
     }
   }
-  const showNeighborsRef = useRef(showNeighbors);
-  showNeighborsRef.current = showNeighbors;
 
   // ── 대상 필지 렌더 ──
   useEffect(() => {
@@ -150,7 +317,15 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
         });
         layer.on("click", e => {
           L.DomEvent.stopPropagation(e);
-          onSelectRef.current(p.id);
+          // 측정 중에는 필지 위를 눌러도 측정 지점으로 처리
+          if (modeRef.current !== "none") handleMeasureClick(e.latlng);
+          else onSelectRef.current(p.id);
+        });
+        layer.on("dblclick", e => {
+          if (modeRef.current === "distance") {
+            L.DomEvent.stopPropagation(e);
+            finishDistance();
+          }
         });
         layer.bindTooltip(`${p.jibun} · ${p.landChar?.jimok ?? ""} · ${p.verdict}`, { sticky: true, className: "sr-tooltip" });
         layer.addTo(tl);
@@ -169,6 +344,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     };
     if (readyRef.current) render();
     else pendingRender.current = render;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parcels, selectedId]);
 
   // ── 주변 필지 렌더 ──
@@ -190,7 +366,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       neighborData.current.push({ jibun: shortJibun(nb.jibun), center: layer.getBounds().getCenter() });
     }
     renderNeighborLabels();
-     
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [neighbors, showNeighbors]);
 
   useImperativeHandle(ref, () => ({
@@ -213,9 +389,79 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       if (!map || !layer) return;
       map.fitBounds(layer.getBounds(), { padding: [120, 120], maxZoom: 19 });
     },
+    clearMeasure,
   }));
 
-  return <div ref={containerRef} className="absolute inset-0 bg-slate-900" />;
+  return (
+    <div className="absolute inset-0">
+      <div ref={containerRef} className="absolute inset-0 bg-slate-900" />
+      {measureMode !== "none" && (
+        <div className="absolute top-16 left-4 z-[500] rounded-md bg-[#0b1b33]/90 text-white text-[12px] px-3 py-2 shadow-lg leading-relaxed pointer-events-none">
+          {measureMode === "distance" ? (
+            <>지도를 클릭해 지점을 추가하고 <b>더블클릭</b>(또는 Enter)으로 완료 · Esc 취소</>
+          ) : (
+            <>지도를 클릭하면 해당 지점의 <b>표고</b>를 표시합니다</>
+          )}
+        </div>
+      )}
+      {(profile || profileLoading) && (
+        <ProfilePanel profile={profile} loading={profileLoading} onClose={() => setProfile(null)} />
+      )}
+    </div>
+  );
 });
+
+function ProfilePanel({ profile: p, loading, onClose }: { profile: Profile | null; loading: boolean; onClose: () => void }) {
+  const W = 300, H = 96, PAD = 4;
+  let path = "", area = "";
+  if (p) {
+    const span = Math.max(1, p.max - p.min);
+    const xy = p.points.map(pt => [PAD + (pt.d / p.total) * (W - PAD * 2), PAD + (1 - (pt.h - p.min) / span) * (H - PAD * 2)]);
+    path = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    area = `${path} L${xy[xy.length - 1][0].toFixed(1)},${H} L${xy[0][0].toFixed(1)},${H} Z`;
+  }
+  const grade = p ? ((p.end - p.start) / p.total) * 100 : 0;
+  return (
+    <div className="absolute bottom-24 right-4 z-[600] w-[332px] rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden">
+      <div className="flex items-center px-4 h-10 border-b border-slate-200 bg-slate-50">
+        <span className="text-[13px] font-semibold text-slate-900">거리 · 종단 측정</span>
+        <button onClick={onClose} className="ml-auto w-7 h-7 rounded-md hover:bg-slate-200 text-slate-500" aria-label="닫기">✕</button>
+      </div>
+      {loading || !p ? (
+        <div className="px-4 py-8 text-center text-[12px] text-slate-500">{loading ? "표고 자료를 불러오는 중…" : "표고를 불러오지 못했습니다"}</div>
+      ) : (
+        <div className="px-4 py-3">
+          <div className="grid grid-cols-3 gap-y-2 text-[11px] text-slate-500">
+            <Metric label="총 거리" value={fmtDist(p.total)} strong />
+            <Metric label="고저차" value={`${(p.end - p.start).toFixed(1)} m`} strong />
+            <Metric label="평균 경사" value={`${grade.toFixed(1)}% (${((Math.atan(Math.abs(grade) / 100) * 180) / Math.PI).toFixed(1)}°)`} strong />
+            <Metric label="시점 표고" value={`${p.start.toFixed(1)} m`} />
+            <Metric label="종점 표고" value={`${p.end.toFixed(1)} m`} />
+            <Metric label="최고 / 최저" value={`${p.max.toFixed(0)} / ${p.min.toFixed(0)} m`} />
+          </div>
+          <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full h-24 rounded bg-slate-50 ring-1 ring-slate-200">
+            <path d={area} fill="#38bdf833" />
+            <path d={path} fill="none" stroke="#0284c7" strokeWidth="1.8" />
+          </svg>
+          <div className="mt-1 flex justify-between text-[10px] text-slate-400 tabular-nums">
+            <span>0 m</span>
+            <span>누적 오르막 {p.ascent.toFixed(0)} m · 내리막 {p.descent.toFixed(0)} m</span>
+            <span>{fmtDist(p.total)}</span>
+          </div>
+          <div className="mt-2 text-[10px] text-slate-400">{ELEVATION_NOTE}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Metric({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div>
+      <div>{label}</div>
+      <div className={`tabular-nums ${strong ? "text-[13px] font-semibold text-slate-900" : "text-[12px] text-slate-700"}`}>{value}</div>
+    </div>
+  );
+}
 
 export default SiteReviewMap;
