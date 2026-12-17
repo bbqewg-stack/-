@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
+import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
 import { GROUP_COLORS, type GeoGeometry, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
 
@@ -184,6 +185,24 @@ export default function SiteReviewPage() {
     }
   };
 
+  const fileStamp = () => {
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    const head = groups[0]?.region.split(" ").slice(-1)[0] ?? "부지";
+    return `${head}_${stamp}`;
+  };
+
+  const exportDxf = () => {
+    const region = [...new Set(groups.map(g => g.region))].join(" · ");
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, NEIGHBOR_RADIUS_M);
+    const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `부지검토_${fileStamp()}.dxf`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const exportExcel = async () => {
     const XLSX = await import("xlsx");
     const rows = parcels.map((p, i) => ({
@@ -207,10 +226,7 @@ export default function SiteReviewPage() {
     ws["!cols"] = [6, 8, 32, 22, 8, 10, 10, 22, 14, 8, 10, 14, 12, 40, 60].map(w => ({ wch: w }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "부지검토");
-    const d = new Date();
-    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-    const head = groups[0]?.region.split(" ").slice(-1)[0] ?? "부지";
-    XLSX.writeFile(wb, `부지검토_${head}_${stamp}.xlsx`);
+    XLSX.writeFile(wb, `부지검토_${fileStamp()}.xlsx`);
   };
 
   const progress = stats.total ? Math.round((stats.finished / stats.total) * 100) : 0;
@@ -437,9 +453,18 @@ export default function SiteReviewPage() {
                 })}
               </div>
               <button
+                onClick={exportDxf}
+                disabled={!stats.done || running || neighborState === "loading"}
+                title={neighborState === "loading" ? "주변 필지를 불러오는 중입니다" : "GstarCAD·AutoCAD에서 열 수 있는 DXF 파일"}
+                className="ml-auto h-8 px-3 rounded-md bg-[#0b1b33] text-white text-[12px] font-medium hover:bg-[#13294b] disabled:opacity-40 flex items-center gap-1.5"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" /></svg>
+                CAD(DXF) 내보내기
+              </button>
+              <button
                 onClick={exportExcel}
                 disabled={!stats.finished || running}
-                className="ml-auto h-8 px-3 rounded-md border border-slate-300 text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1.5"
+                className="h-8 px-3 rounded-md border border-slate-300 text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1.5"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" /></svg>
                 엑셀 내보내기
