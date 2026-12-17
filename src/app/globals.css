@@ -6,3 +6,40 @@ html, body {
   padding: 0;
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* ── 부지 검토(/site-review) 전용 ── */
+.sr-root {
+  font-family: "Pretendard Variable", Pretendard, -apple-system, "Malgun Gothic", sans-serif;
+  letter-spacing: -0.01em;
+}
+.sr-target-label span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(11, 27, 51, 0.82);
+  color: #fff;
+  font: 600 11px/1.5 "Pretendard Variable", sans-serif;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.sr-target-label span.is-selected {
+  background: #0ea5e9;
+}
+.sr-nb-label span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  color: #fff;
+  font: 500 10px/1 "Pretendard Variable", sans-serif;
+  text-shadow: 0 0 3px #000, 0 0 2px #000;
+  opacity: 0.85;
+}
+.sr-hide-labels .sr-target-label {
+  display: none;
+}
+.leaflet-tooltip.sr-tooltip {
+  font: 500 12px/1.4 "Pretendard Variable", sans-serif;
+  padding: 4px 8px;
+  border-radius: 4px;
+}

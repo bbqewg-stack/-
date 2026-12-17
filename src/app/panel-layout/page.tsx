@@ -95,6 +95,12 @@ export default function LayoutPage() {
             용량 분석
           </Link>
           <Link
+            href="/site-review"
+            className="text-xs bg-emerald-400 text-slate-900 px-3 py-1.5 rounded font-medium hover:bg-emerald-300 transition-colors"
+          >
+            부지 검토
+          </Link>
+          <Link
             href="/history"
             className="text-xs bg-white text-purple-700 px-3 py-1.5 rounded font-medium hover:bg-purple-50 transition-colors"
           >

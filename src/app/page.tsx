@@ -28,6 +28,12 @@ export default function Home() {
             모듈 배치도
           </Link>
           <Link
+            href="/site-review"
+            className="text-xs bg-emerald-400 text-slate-900 px-3 py-1.5 rounded font-medium hover:bg-emerald-300 transition-colors"
+          >
+            부지 검토
+          </Link>
+          <Link
             href="/history"
             className="text-xs bg-white text-blue-600 px-3 py-1.5 rounded font-medium hover:bg-blue-50 transition-colors"
           >

@@ -1,0 +1,690 @@
+"use client";
+
+import { useCallback, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import SiteReviewMap, { SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
+import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
+import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
+import { GROUP_COLORS, type GeoGeometry, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
+
+const CONCURRENCY = 4;
+const NEIGHBOR_RADIUS_M = 300;
+const PY = 0.3025;
+
+type Filter = "전체" | Verdict | "오류";
+
+const fmt = (n: number, d = 0) => n.toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+function geometryBounds(g: GeoGeometry) {
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  const walk = (a: unknown) => {
+    if (Array.isArray(a) && typeof a[0] === "number") {
+      const [x, y] = a as number[];
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+    } else if (Array.isArray(a)) a.forEach(walk);
+  };
+  walk(g.coordinates);
+  return { minx, miny, maxx, maxy };
+}
+
+export default function SiteReviewPage() {
+  const [input, setInput] = useState("");
+  const [parcels, setParcels] = useState<ReviewParcel[]>([]);
+  const [neighbors, setNeighbors] = useState<NeighborParcel[]>([]);
+  const [neighborState, setNeighborState] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [showNeighbors, setShowNeighbors] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("전체");
+  const mapRef = useRef<SiteReviewMapHandle>(null);
+  const runIdRef = useRef(0);
+  const [lastRunInput, setLastRunInput] = useState<string | null>(null);
+
+  const preview = useMemo(() => parseParcelText(input), [input]);
+  const previewCount = preview.reduce((s, g) => s + g.parcels.length, 0);
+
+  const groups = useMemo(() => {
+    const map = new Map<number, { index: number; region: string; items: ReviewParcel[] }>();
+    for (const p of parcels) {
+      if (!map.has(p.group)) map.set(p.group, { index: p.group, region: p.region, items: [] });
+      map.get(p.group)!.items.push(p);
+    }
+    return [...map.values()];
+  }, [parcels]);
+
+  const stats = useMemo(() => {
+    const done = parcels.filter(p => p.status === "done");
+    const area = done.reduce((s, p) => s + (p.landChar?.area ?? 0), 0);
+    const count = (v: Verdict) => done.filter(p => p.verdict === v).length;
+    return {
+      total: parcels.length,
+      done: done.length,
+      failed: parcels.filter(p => p.status === "error").length,
+      finished: parcels.filter(p => p.status === "done" || p.status === "error").length,
+      area,
+      ok: count("가능"),
+      review: count("검토필요"),
+      block: count("불가"),
+    };
+  }, [parcels]);
+
+  const selected = parcels.find(p => p.id === selectedId) ?? null;
+
+  const filtered = useMemo(() => {
+    if (filter === "전체") return parcels;
+    if (filter === "오류") return parcels.filter(p => p.status === "error");
+    return parcels.filter(p => p.verdict === filter);
+  }, [parcels, filter]);
+
+  // ── 주변 필지 (묶음별 범위 + 300m) ──
+  const loadNeighbors = useCallback(async (list: ReviewParcel[], runId: number) => {
+    setNeighborState("loading");
+    const targetPnus = new Set(list.map(p => p.pnu).filter(Boolean));
+    const byGroup = new Map<number, ReviewParcel[]>();
+    for (const p of list) if (p.geometry) byGroup.set(p.group, [...(byGroup.get(p.group) ?? []), p]);
+
+    const seen = new Set<string>();
+    const out: NeighborParcel[] = [];
+    let failed = false;
+    for (const items of byGroup.values()) {
+      let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+      for (const p of items) {
+        const b = geometryBounds(p.geometry!);
+        minx = Math.min(minx, b.minx); miny = Math.min(miny, b.miny);
+        maxx = Math.max(maxx, b.maxx); maxy = Math.max(maxy, b.maxy);
+      }
+      const lat = (miny + maxy) / 2;
+      const dLat = NEIGHBOR_RADIUS_M / 111320;
+      const dLng = NEIGHBOR_RADIUS_M / (111320 * Math.cos((lat * Math.PI) / 180));
+      const bbox = [minx - dLng, miny - dLat, maxx + dLng, maxy + dLat].map(n => n.toFixed(6)).join(",");
+      try {
+        const res = await fetch(`/api/site-review/neighbors?bbox=${bbox}`);
+        const data = await res.json();
+        if (!data.ok) failed = true;
+        for (const f of data.features ?? []) {
+          if (seen.has(f.pnu) || targetPnus.has(f.pnu)) continue;
+          seen.add(f.pnu);
+          out.push(f);
+        }
+      } catch {
+        failed = true;
+      }
+    }
+    if (runIdRef.current !== runId) return;
+    setNeighbors(out);
+    setNeighborState(failed ? "error" : "done");
+  }, []);
+
+  // ── 조회 실행 ──
+  const run = useCallback(async () => {
+    const parsed = parseParcelText(input);
+    const list: ReviewParcel[] = parsed.flatMap(g =>
+      g.parcels.map(p => ({ ...p, status: "pending" as const }))
+    );
+    if (list.length === 0) return;
+
+    const runId = ++runIdRef.current;
+    setLastRunInput(input);
+    setRunning(true);
+    setSelectedId(null);
+    setFilter("전체");
+    setNeighbors([]);
+    setNeighborState("idle");
+    setParcels(list);
+
+    const results = new Map<string, ReviewParcel>();
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < list.length) {
+        const item = list[cursor++];
+        setParcels(prev => prev.map(p => (p.id === item.id ? { ...p, status: "loading" } : p)));
+        let next: ReviewParcel;
+        try {
+          const res = await fetch(`/api/site-review/parcel?address=${encodeURIComponent(item.address)}`);
+          const d = await res.json();
+          if (!d.ok) {
+            next = { ...item, status: "error", error: d.error ?? "조회 실패" };
+          } else {
+            const { verdict, findings } = evaluate(d.landUses ?? [], d.landChar ?? null);
+            next = {
+              ...item,
+              status: d.geometry ? "done" : "error",
+              error: d.geometry ? undefined : "경계 정보 없음",
+              pnu: d.pnu,
+              refined: d.refined,
+              point: d.point,
+              geometry: d.geometry,
+              landChar: d.landChar,
+              landUses: d.landUses,
+              verdict,
+              findings,
+            };
+          }
+        } catch {
+          next = { ...item, status: "error", error: "네트워크 오류" };
+        }
+        if (runIdRef.current !== runId) return;
+        results.set(item.id, next);
+        setParcels(prev => prev.map(p => (p.id === item.id ? next : p)));
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    if (runIdRef.current !== runId) return;
+    setRunning(false);
+    requestAnimationFrame(() => mapRef.current?.fitAll());
+    loadNeighbors([...results.values()].filter(p => p.status === "done"), runId);
+  }, [input, loadNeighbors]);
+
+  const selectParcel = (id: string | null) => {
+    setSelectedId(id);
+    if (id) {
+      mapRef.current?.focus(id);
+      document.getElementById(`row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  };
+
+  const exportExcel = async () => {
+    const XLSX = await import("xlsx");
+    const rows = parcels.map((p, i) => ({
+      No: i + 1,
+      묶음: `묶음 ${p.group + 1}`,
+      소재지: p.refined ?? p.address,
+      PNU: p.pnu ?? "",
+      지목: p.landChar?.jimok ?? "",
+      "면적(㎡)": p.landChar?.area ?? "",
+      "면적(평)": p.landChar ? Math.round(p.landChar.area * PY * 10) / 10 : "",
+      용도지역: [p.landChar?.zone1, p.landChar?.zone2].filter(z => z && z !== "지정되지않음").join(", "),
+      "공시지가(원/㎡)": p.landChar?.price ?? "",
+      기준년도: p.landChar?.year ?? "",
+      지형: p.landChar?.terrainHeight ?? "",
+      도로접면: p.landChar?.road ?? "",
+      판정: p.status === "error" ? `조회오류(${p.error})` : p.verdict ?? "",
+      주요규제: (p.findings ?? []).filter(f => f.level !== "info").map(f => f.label).join(", "),
+      "지역·지구 전체": (p.landUses ?? []).map(u => `${u.name}(${u.relation})`).join(", "),
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = [6, 8, 32, 22, 8, 10, 10, 22, 14, 8, 10, 14, 12, 40, 60].map(w => ({ wch: w }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "부지검토");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+    const head = groups[0]?.region.split(" ").slice(-1)[0] ?? "부지";
+    XLSX.writeFile(wb, `부지검토_${head}_${stamp}.xlsx`);
+  };
+
+  const progress = stats.total ? Math.round((stats.finished / stats.total) * 100) : 0;
+  const hasResult = parcels.length > 0;
+
+  return (
+    <div className="sr-root h-screen flex flex-col bg-slate-100 text-slate-900">
+      { }
+      <link
+        rel="stylesheet"
+        href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+        precedence="default"
+      />
+
+      {/* ── 상단 바 ── */}
+      <header className="h-14 shrink-0 bg-[#0b1b33] text-white flex items-center px-5 gap-6 border-b border-white/10">
+        <div className="flex items-center gap-3">
+          <img src="/company-logo.png" alt="TNE" className="h-7 w-auto bg-white rounded px-1.5 py-0.5" />
+          <div className="leading-tight">
+            <div className="text-[15px] font-semibold tracking-tight">태양광 부지 검토</div>
+            <div className="text-[11px] text-slate-400">Site Feasibility Screening</div>
+          </div>
+        </div>
+        <nav className="flex items-center h-full ml-4 text-[13px]">
+          {[
+            { href: "/", label: "용량 분석" },
+            { href: "/panel-layout", label: "모듈 배치도" },
+            { href: "/site-review", label: "부지 검토", active: true },
+            { href: "/history", label: "분석 이력" },
+          ].map(n => (
+            <Link
+              key={n.href}
+              href={n.href}
+              className={`h-full flex items-center px-4 border-b-2 transition-colors ${
+                n.active ? "border-sky-400 text-white font-semibold" : "border-transparent text-slate-400 hover:text-white"
+              }`}
+            >
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="ml-auto text-[11px] text-slate-400">
+          데이터 출처 · 국토교통부 VWorld (연속지적도 · 토지특성 · 토지이용계획)
+        </div>
+      </header>
+
+      <div className="flex-1 flex min-h-0">
+        {/* ── 좌측 패널 ── */}
+        <aside className="w-[360px] shrink-0 bg-white border-r border-slate-200 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto">
+            {/* 입력 */}
+            <section className="p-5 border-b border-slate-200">
+              <SectionTitle step="01" title="검토 대상 지번 입력" />
+              <p className="text-[12px] text-slate-500 mt-1.5 mb-3 leading-relaxed">
+                행정구역 뒤에 지번을 나열하세요. 줄바꿈·쉼표·마침표 모두 구분자로 인식하며, 생략된 상위 행정구역은 앞 줄에서 이어받습니다.
+              </p>
+              <textarea
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                spellCheck={false}
+                placeholder={"예)\n대구 동구 도학동 323, 321, 322-1\n동구 용수동 108. 109-3. 산12"}
+                className="w-full h-44 resize-none rounded-md border border-slate-300 bg-slate-50/60 px-3 py-2.5 text-[13px] leading-6 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+              />
+              <div className="flex items-center justify-between mt-2">
+                <button onClick={() => setInput(SAMPLE_INPUT)} className="text-[12px] text-slate-500 hover:text-sky-700 underline-offset-2 hover:underline">
+                  예시 입력
+                </button>
+                <span className="text-[12px] text-slate-500 tabular-nums">
+                  인식 <b className="text-slate-800">{previewCount}</b>필지 · {preview.length}개 묶음
+                </span>
+              </div>
+
+              {preview.length > 0 && input !== lastRunInput && (
+                <div className="mt-3 rounded-md border border-slate-200 divide-y divide-slate-100">
+                  {preview.map(g => (
+                    <div key={g.index} className="px-3 py-2">
+                      <div className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
+                        <span className="w-2 h-2 rounded-sm" style={{ background: GROUP_COLORS[g.index % GROUP_COLORS.length] }} />
+                        묶음 {g.index + 1} · {g.region || "행정구역 미지정"}
+                        <span className="ml-auto text-slate-400 tabular-nums">{g.parcels.length}</span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-500 leading-5 tabular-nums break-all">
+                        {g.parcels.map(p => p.jibun).join(", ")}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                onClick={run}
+                disabled={running || previewCount === 0}
+                className="mt-4 w-full h-10 rounded-md bg-[#0b1b33] text-white text-[13px] font-semibold tracking-tight hover:bg-[#13294b] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
+              >
+                {running ? `조회 중… ${stats.finished}/${stats.total}` : "필지 조회 및 검토 실행"}
+              </button>
+              {running && (
+                <div className="mt-2 h-1 rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-full bg-sky-500 transition-all" style={{ width: `${progress}%` }} />
+                </div>
+              )}
+            </section>
+
+            {/* 요약 */}
+            {hasResult && (
+              <section className="p-5 border-b border-slate-200">
+                <SectionTitle step="02" title="검토 요약" />
+                <div className="grid grid-cols-2 gap-px mt-3 bg-slate-200 rounded-md overflow-hidden border border-slate-200">
+                  <Kpi label="조회 필지" value={`${stats.done}`} unit={`/ ${stats.total}`} />
+                  <Kpi label="조회 실패" value={`${stats.failed}`} unit="필지" tone={stats.failed ? "warn" : undefined} />
+                  <Kpi label="총 면적" value={fmt(stats.area)} unit="㎡" />
+                  <Kpi label="총 면적" value={fmt(stats.area * PY)} unit="평" />
+                </div>
+
+                <div className="mt-4">
+                  <div className="flex h-2 rounded-full overflow-hidden bg-slate-100">
+                    {(["가능", "검토필요", "불가"] as Verdict[]).map(v => {
+                      const n = v === "가능" ? stats.ok : v === "검토필요" ? stats.review : stats.block;
+                      return stats.done ? <div key={v} className={VERDICT_STYLE[v].dot} style={{ width: `${(n / stats.done) * 100}%` }} /> : null;
+                    })}
+                  </div>
+                  <div className="flex justify-between mt-2 text-[12px]">
+                    {(["가능", "검토필요", "불가"] as Verdict[]).map(v => {
+                      const n = v === "가능" ? stats.ok : v === "검토필요" ? stats.review : stats.block;
+                      return (
+                        <span key={v} className="flex items-center gap-1.5 text-slate-600">
+                          <span className={`w-2 h-2 rounded-full ${VERDICT_STYLE[v].dot}`} />
+                          {v} <b className="text-slate-900 tabular-nums">{n}</b>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-5 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">묶음별 현황</div>
+                <div className="mt-2 space-y-1.5">
+                  {groups.map(g => {
+                    const done = g.items.filter(p => p.status === "done");
+                    const area = done.reduce((s, p) => s + (p.landChar?.area ?? 0), 0);
+                    const worst: Verdict | null = done.some(p => p.verdict === "불가")
+                      ? "불가"
+                      : done.some(p => p.verdict === "검토필요")
+                      ? "검토필요"
+                      : done.length
+                      ? "가능"
+                      : null;
+                    return (
+                      <button
+                        key={g.index}
+                        onClick={() => mapRef.current?.fitIds(g.items.map(p => p.id))}
+                        className="w-full text-left rounded-md border border-slate-200 px-3 py-2 hover:border-sky-400 hover:bg-sky-50/40 transition-colors"
+                      >
+                        <div className="flex items-center gap-2 text-[12px]">
+                          <span className="w-2 h-2 rounded-sm" style={{ background: GROUP_COLORS[g.index % GROUP_COLORS.length] }} />
+                          <span className="font-medium text-slate-800">묶음 {g.index + 1}</span>
+                          <span className="text-slate-500 truncate">{g.region.split(" ").slice(-1)[0]}</span>
+                          {worst && <VerdictChip v={worst} small />}
+                        </div>
+                        <div className="mt-1 pl-4 text-[11px] text-slate-500 tabular-nums">
+                          {done.length}/{g.items.length}필지 · {fmt(area)}㎡ · {fmt(area * PY)}평
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
+
+          <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 text-[10.5px] leading-relaxed text-slate-500">
+            본 결과는 공부(公簿) 자료 기반 <b>1차 스크리닝</b>으로 인허가 가능 여부를 확정하지 않습니다. 지자체 조례(이격거리 등) 및 관계기관 협의 결과에 따라 달라질 수 있습니다.
+          </div>
+        </aside>
+
+        {/* ── 우측: 지도 + 결과표 ── */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          <div className="relative flex-[1.35] min-h-0">
+            <SiteReviewMap
+              ref={mapRef}
+              parcels={parcels}
+              neighbors={neighbors}
+              showNeighbors={showNeighbors}
+              selectedId={selectedId}
+              onSelect={selectParcel}
+            />
+
+            {/* 지도 툴바 */}
+            <div className="absolute top-4 left-4 z-[500] flex gap-2">
+              <MapButton onClick={() => mapRef.current?.fitAll()} disabled={!stats.done}>
+                전체 보기
+              </MapButton>
+              <MapButton onClick={() => setShowNeighbors(v => !v)} active={showNeighbors}>
+                주변 필지 {NEIGHBOR_RADIUS_M}m
+                {neighborState === "loading" && <span className="ml-1.5 text-slate-400">불러오는 중</span>}
+                {neighborState === "done" && <span className="ml-1.5 text-slate-400 tabular-nums">{fmt(neighbors.length)}</span>}
+                {neighborState === "error" && <span className="ml-1.5 text-amber-600">일부 실패</span>}
+              </MapButton>
+            </div>
+
+            {/* 범례 */}
+            <div className="absolute bottom-8 left-4 z-[500] rounded-md bg-white/95 backdrop-blur shadow-lg ring-1 ring-black/5 px-3 py-2.5 text-[11px] text-slate-600 space-y-1.5">
+              <div className="font-semibold text-slate-800 text-[11px] mb-1">판정 범례</div>
+              {(["가능", "검토필요", "불가"] as Verdict[]).map(v => (
+                <div key={v} className="flex items-center gap-2">
+                  <span className="w-3.5 h-2.5 rounded-[2px] border" style={{ background: VERDICT_STYLE[v].fill + "88", borderColor: VERDICT_STYLE[v].stroke }} />
+                  {v}
+                </div>
+              ))}
+              <div className="flex items-center gap-2">
+                <span className="w-3.5 h-2.5 rounded-[2px] border border-white bg-slate-500" />
+                주변 필지
+              </div>
+            </div>
+
+            {/* 선택 필지 상세 */}
+            {selected && selected.status === "done" && (
+              <DetailCard parcel={selected} onClose={() => setSelectedId(null)} />
+            )}
+
+            {!hasResult && (
+              <div className="absolute inset-0 z-[400] flex items-center justify-center pointer-events-none">
+                <div className="rounded-lg bg-[#0b1b33]/85 backdrop-blur px-6 py-4 text-center text-white shadow-2xl">
+                  <div className="text-[14px] font-semibold">검토할 지번을 입력하세요</div>
+                  <div className="text-[12px] text-slate-300 mt-1">대상 필지가 판정 결과에 따라 색상으로 표시됩니다</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 결과 테이블 */}
+          <div className="flex-1 min-h-[220px] flex flex-col bg-white border-t border-slate-200">
+            <div className="h-11 shrink-0 flex items-center px-4 gap-4 border-b border-slate-200">
+              <div className="text-[13px] font-semibold text-slate-800">필지별 검토 결과</div>
+              <div className="flex items-center gap-1 text-[12px]">
+                {(["전체", "가능", "검토필요", "불가", "오류"] as Filter[]).map(f => {
+                  const n =
+                    f === "전체" ? stats.total : f === "가능" ? stats.ok : f === "검토필요" ? stats.review : f === "불가" ? stats.block : stats.failed;
+                  return (
+                    <button
+                      key={f}
+                      onClick={() => setFilter(f)}
+                      className={`px-2.5 h-7 rounded-md transition-colors ${
+                        filter === f ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {f} <span className="tabular-nums opacity-70">{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                onClick={exportExcel}
+                disabled={!stats.finished || running}
+                className="ml-auto h-8 px-3 rounded-md border border-slate-300 text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1.5"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" /></svg>
+                엑셀 내보내기
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto">
+              <table className="w-full text-[12px] border-separate border-spacing-0">
+                <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
+                  <tr className="[&>th]:h-9 [&>th]:px-3 [&>th]:font-medium [&>th]:text-left [&>th]:border-b [&>th]:border-slate-200 [&>th]:whitespace-nowrap">
+                    <th className="w-10 text-center!">No</th>
+                    <th>소재지</th>
+                    <th>지목</th>
+                    <th className="text-right!">면적(㎡)</th>
+                    <th className="text-right!">면적(평)</th>
+                    <th>용도지역</th>
+                    <th className="text-right!">공시지가(원/㎡)</th>
+                    <th>지형</th>
+                    <th>도로접면</th>
+                    <th>주요 규제</th>
+                    <th className="w-24">판정</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 && (
+                    <tr>
+                      <td colSpan={11} className="py-12 text-center text-slate-400">
+                        {hasResult ? "해당 조건의 필지가 없습니다" : "조회 결과가 여기에 표시됩니다"}
+                      </td>
+                    </tr>
+                  )}
+                  {filtered.map(p => {
+                    const no = parcels.indexOf(p) + 1;
+                    const ch = p.landChar;
+                    const isSel = p.id === selectedId;
+                    const issues = (p.findings ?? []).filter(f => f.level !== "info");
+                    return (
+                      <tr
+                        key={p.id}
+                        id={`row-${p.id}`}
+                        onClick={() => p.status === "done" && selectParcel(p.id)}
+                        className={`[&>td]:h-10 [&>td]:px-3 [&>td]:border-b [&>td]:border-slate-100 [&>td]:whitespace-nowrap ${
+                          p.status === "done" ? "cursor-pointer" : ""
+                        } ${isSel ? "bg-sky-50" : "hover:bg-slate-50"}`}
+                      >
+                        <td className="text-center text-slate-400 tabular-nums">{no}</td>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <span className="w-1.5 h-4 rounded-sm" style={{ background: GROUP_COLORS[p.group % GROUP_COLORS.length] }} />
+                            <span className="text-slate-500">{p.region.split(" ").slice(-1)[0]}</span>
+                            <span className="font-semibold text-slate-900">{p.jibun}</span>
+                          </div>
+                        </td>
+                        <td>{ch?.jimok ?? "–"}</td>
+                        <td className="text-right tabular-nums">{ch ? fmt(ch.area) : "–"}</td>
+                        <td className="text-right tabular-nums text-slate-500">{ch ? fmt(ch.area * PY, 1) : "–"}</td>
+                        <td>{ch ? [ch.zone1, ch.zone2].filter(z => z && z !== "지정되지않음").join(" · ") : "–"}</td>
+                        <td className="text-right tabular-nums">{ch?.price ? fmt(ch.price) : "–"}</td>
+                        <td>{ch?.terrainHeight || "–"}</td>
+                        <td className="text-slate-500">{ch?.road || "–"}</td>
+                        <td className="max-w-[320px]">
+                          <div className="flex gap-1 overflow-hidden">
+                            {issues.slice(0, 3).map(f => (
+                              <span key={f.label} title={f.note} className={`px-1.5 py-0.5 rounded ring-1 ring-inset text-[11px] ${LEVEL_STYLE[f.level]}`}>
+                                {f.label}
+                              </span>
+                            ))}
+                            {issues.length > 3 && <span className="text-slate-400 text-[11px] self-center">+{issues.length - 3}</span>}
+                          </div>
+                        </td>
+                        <td>
+                          {p.status === "pending" && <span className="text-slate-400">대기</span>}
+                          {p.status === "loading" && <span className="text-sky-600">조회 중…</span>}
+                          {p.status === "error" && (
+                            <span className="text-rose-600" title={p.error}>
+                              오류 · {p.error}
+                            </span>
+                          )}
+                          {p.status === "done" && p.verdict && <VerdictChip v={p.verdict} />}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+
+function SectionTitle({ step, title }: { step: string; title: string }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <span className="text-[11px] font-bold text-sky-600 tabular-nums">{step}</span>
+      <h2 className="text-[14px] font-semibold tracking-tight text-slate-900">{title}</h2>
+    </div>
+  );
+}
+
+function Kpi({ label, value, unit, tone }: { label: string; value: string; unit?: string; tone?: "warn" }) {
+  return (
+    <div className="bg-white px-3 py-2.5">
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className={`mt-0.5 text-[18px] font-semibold tabular-nums tracking-tight ${tone === "warn" ? "text-amber-600" : "text-slate-900"}`}>
+        {value}
+        {unit && <span className="ml-1 text-[11px] font-normal text-slate-500">{unit}</span>}
+      </div>
+    </div>
+  );
+}
+
+function VerdictChip({ v, small }: { v: Verdict; small?: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full ring-1 ring-inset font-medium ${VERDICT_STYLE[v].chip} ${
+        small ? "ml-auto px-1.5 py-0 text-[10.5px]" : "px-2 py-0.5 text-[11px]"
+      }`}
+    >
+      <span className={`w-1.5 h-1.5 rounded-full ${VERDICT_STYLE[v].dot}`} />
+      {v}
+    </span>
+  );
+}
+
+function MapButton({ children, onClick, active, disabled }: { children: React.ReactNode; onClick: () => void; active?: boolean; disabled?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`h-8 px-3 rounded-md text-[12px] font-medium shadow-lg ring-1 ring-black/5 backdrop-blur flex items-center transition-colors disabled:opacity-50 ${
+        active ? "bg-[#0b1b33] text-white" : "bg-white/95 text-slate-700 hover:bg-white"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function DetailCard({ parcel: p, onClose }: { parcel: ReviewParcel; onClose: () => void }) {
+  const ch = p.landChar;
+  const rows: [string, string][] = ch
+    ? [
+        ["지목", ch.jimok],
+        ["면적", `${fmt(ch.area)}㎡ (${fmt(ch.area * PY, 1)}평)`],
+        ["용도지역", [ch.zone1, ch.zone2].filter(z => z && z !== "지정되지않음").join(" · ") || "–"],
+        ["공시지가", ch.price ? `${fmt(ch.price)}원/㎡ (${ch.year}년)` : "–"],
+        ["토지이용", ch.landUse || "–"],
+        ["지형", [ch.terrainHeight, ch.terrainShape].filter(Boolean).join(" · ") || "–"],
+        ["도로접면", ch.road || "–"],
+      ]
+    : [];
+  return (
+    <div className="absolute top-4 right-4 bottom-20 z-[600] w-[340px] flex flex-col rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden">
+      <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-500">{p.refined?.replace(/\s\S+$/, "")}</div>
+            <div className="text-[17px] font-semibold tracking-tight text-slate-900">{p.jibun}</div>
+            <div className="text-[10.5px] text-slate-400 font-mono mt-0.5">PNU {p.pnu}</div>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {p.verdict && <VerdictChip v={p.verdict} />}
+            <button onClick={onClose} className="w-7 h-7 rounded-md hover:bg-slate-200 text-slate-500 flex items-center justify-center" aria-label="닫기">
+              ✕
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        <dl className="px-4 py-3 grid grid-cols-[72px_1fr] gap-y-2 text-[12px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-slate-500">{k}</dt>
+              <dd className="text-slate-900">{v}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <div className="px-4 pt-2 pb-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider border-t border-slate-100">
+          검토 의견
+        </div>
+        <ul className="px-4 pb-3 space-y-2">
+          {(p.findings ?? []).length === 0 && <li className="text-[12px] text-slate-500">특이 규제 없음</li>}
+          {(p.findings ?? []).map(f => (
+            <li key={f.label} className="text-[12px]">
+              <span className={`inline-block px-1.5 py-0.5 rounded ring-1 ring-inset text-[11px] font-medium ${LEVEL_STYLE[f.level]}`}>{f.label}</span>
+              <div className="mt-1 text-slate-600 leading-relaxed">{f.note}</div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="px-4 pt-2 pb-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider border-t border-slate-100">
+          지역·지구 전체 ({p.landUses?.length ?? 0})
+        </div>
+        <div className="px-4 pb-4 flex flex-wrap gap-1">
+          {(p.landUses ?? []).map(u => (
+            <span key={u.name} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
+              {u.name}
+              {u.relation && u.relation !== "포함" && <span className="text-slate-400"> · {u.relation}</span>}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {p.pnu && (
+        <a
+          href={`https://www.eum.go.kr/web/ar/lu/luLandDet.jsp?pnu=${p.pnu}&mode=search&isNoScr=script&selGbn=umd`}
+          target="_blank"
+          rel="noreferrer"
+          className="shrink-0 h-10 flex items-center justify-center gap-1.5 border-t border-slate-200 text-[12px] font-medium text-sky-700 hover:bg-sky-50"
+        >
+          토지이음에서 원문 확인 ↗
+        </a>
+      )}
+    </div>
+  );
+}
