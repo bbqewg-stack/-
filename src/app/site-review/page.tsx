@@ -39,6 +39,18 @@ function geometryBounds(g: GeoGeometry) {
   return { minx, miny, maxx, maxy };
 }
 
+/** 일조 분석 기본 지점: 필지 대표점(없으면 경계 중심) */
+function parcelPoint(p: ReviewParcel): SolarPoint | null {
+  let lat = p.point?.lat, lng = p.point?.lng;
+  if ((lat === undefined || lng === undefined) && p.geometry) {
+    const b = geometryBounds(p.geometry);
+    lat = (b.miny + b.maxy) / 2;
+    lng = (b.minx + b.maxx) / 2;
+  }
+  if (lat === undefined || lng === undefined) return null;
+  return { lat, lng, label: p.refined ?? p.address };
+}
+
 export default function SiteReviewPage() {
   const [input, setInput] = useState("");
   const [parcels, setParcels] = useState<ReviewParcel[]>([]);
@@ -238,7 +250,10 @@ export default function SiteReviewPage() {
         results.set(item.id, next);
         setParcels(prev => prev.map(p => (p.id === item.id ? next : p)));
         // 첫 필지가 나오면 바로 그 위치로 이동 (조회 진행 상황을 지도에서 확인)
-        if (isFirstDone) setFitToken(t => t + 1);
+        if (isFirstDone) {
+          setFitToken(t => t + 1);
+          setSolarPicking(false); // 일조 분석 지점이 조회 필지로 자동 지정되므로 지도 클릭 대기 해제
+        }
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
@@ -250,6 +265,7 @@ export default function SiteReviewPage() {
 
   const selectParcel = (id: string | null) => {
     setSelectedId(id);
+    if (id && solarOpen) setSolarPoint(null); // 일조 분석 중 필지를 고르면 그 필지로 분석
     if (id) {
       (view3d ? map3dRef.current : mapRef.current)?.focus(id);
       document.getElementById(`row-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -263,27 +279,21 @@ export default function SiteReviewPage() {
     return `${head}_${stamp}`;
   };
 
-  const parcelPoint = (p: ReviewParcel): SolarPoint | null => {
-    let lat = p.point?.lat, lng = p.point?.lng;
-    if ((lat === undefined || lng === undefined) && p.geometry) {
-      const b = geometryBounds(p.geometry);
-      lat = (b.miny + b.maxy) / 2;
-      lng = (b.minx + b.maxx) / 2;
-    }
-    if (lat === undefined || lng === undefined) return null;
-    return { lat, lng, label: p.refined ?? p.address };
-  };
+  // 지도에서 직접 찍은 지점이 없으면 선택(없으면 첫 번째) 필지를 분석 — 조회가 끝나면 자동 지정
+  const defaultSolarPoint = useMemo(() => {
+    const base = (selected?.status === "done" ? selected : null) ?? parcels.find(p => p.status === "done");
+    return base ? parcelPoint(base) : null;
+  }, [selected, parcels]);
+  const activeSolarPoint = solarPoint ?? defaultSolarPoint;
 
   const openSolar = () => {
     if (solarOpen) return closeSolar();
-    const base = (selected?.status === "done" ? selected : null) ?? parcels.find(p => p.status === "done");
-    const pt = base ? parcelPoint(base) : null;
     setMeasureMode("none");
     setView3d(true);
     setSolarOpen(true);
     setTableOpen(false); // 분석 패널이 들어갈 수 있게 지도를 크게
-    setSolarPoint(pt);
-    setSolarPicking(!pt);
+    setSolarPoint(null);
+    setSolarPicking(!defaultSolarPoint);
   };
 
   const closeSolar = () => {
@@ -526,7 +536,7 @@ export default function SiteReviewPage() {
                   sunRays={solarOpen ? sunRays : null}
                   picking={solarOpen && solarPicking}
                   onPick={pickSolarPoint}
-                  focusPoint={solarOpen ? solarPoint : null}
+                  focusPoint={solarOpen ? activeSolarPoint : null}
                 />
               </div>
             )}
@@ -631,7 +641,7 @@ export default function SiteReviewPage() {
             {/* 선택 필지 상세 */}
             {solarOpen && (
               <SolarPanel
-                point={solarPoint}
+                point={activeSolarPoint}
                 picking={solarPicking}
                 onTogglePick={() => setSolarPicking(v => !v)}
                 onClose={closeSolar}

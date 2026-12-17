@@ -128,6 +128,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       el.textContent = p.jibun;
       el.addEventListener("click", e => {
         e.stopPropagation();
+        const { picking, onPick } = pickRef.current;
+        if (picking && onPick) return onPick(at[1], at[0]); // 지점 선택 중엔 라벨 위치를 분석 지점으로
         onSelectRef.current(p.id);
       });
       markersRef.current.push(new ml.Marker({ element: el, anchor: "bottom" }).setLngLat(at).addTo(map));

@@ -53,7 +53,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   });
-  const [tilt, setTilt] = useState(30);
+  const [tilt, setTilt] = useState(10);
   const [azimuth, setAzimuth] = useState(180);
   const [treeOn, setTreeOn] = useState(false);
   const [treeH, setTreeH] = useState(15);
@@ -134,7 +134,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
               picking ? "bg-amber-400 text-slate-900 ring-amber-300" : "bg-white/10 text-white ring-white/15 hover:bg-white/15"
             }`}
           >
-            {picking ? "지도 클릭 대기" : "지점 변경"}
+            {picking ? "선택 취소" : "지점 변경"}
           </button>
         </div>
         {samples && (
@@ -204,7 +204,11 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
       <div className="flex-1 min-h-0 overflow-y-auto">
         {!point && (
           <Empty>
-            <b className="text-slate-700">분석 지점을 지도에서 클릭</b>하세요.
+            {picking ? (
+              <><b className="text-slate-700">분석할 지점을 지도에서 클릭</b>하세요.</>
+            ) : (
+              <><b className="text-slate-700">지점 변경</b>을 누른 뒤 지도를 클릭하세요.</>
+            )}
             <br />
             검토 필지를 조회하면 해당 필지가 기본 지점으로 지정됩니다.
           </Empty>
