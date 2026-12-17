@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
-import { ELEVATION_NOTE, getElevation } from "@/lib/siteReview/elevation";
+import { ELEVATION_SOURCE, getElevation } from "@/lib/siteReview/elevation";
 import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 
 export type MeasureMode = "none" | "distance" | "elevation";
@@ -26,6 +26,8 @@ interface Props {
 }
 
 interface Profile {
+  /** 정밀 표고로 계산된 표본 비율 (0~1) */
+  preciseRatio: number;
   total: number;
   points: { d: number; h: number }[];
   start: number;
@@ -134,14 +136,16 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     setProfileLoading(true);
     setProfile(null);
     try {
-      const hs = await Promise.all(samples.map(s => getElevation(s.lat, s.lng)));
+      const es = await Promise.all(samples.map(s => getElevation(s.lat, s.lng)));
+      const hs = es.map(e => e.h);
+      const preciseRatio = es.filter(e => e.precise).length / es.length;
       const points = samples.map((s, i) => ({ d: s.d, h: hs[i] }));
       let ascent = 0, descent = 0;
       for (let i = 1; i < hs.length; i++) {
         const dh = hs[i] - hs[i - 1];
         if (dh > 0) ascent += dh; else descent -= dh;
       }
-      setProfile({ total, points, start: hs[0], end: hs[hs.length - 1], min: Math.min(...hs), max: Math.max(...hs), ascent, descent });
+      setProfile({ preciseRatio, total, points, start: hs[0], end: hs[hs.length - 1], min: Math.min(...hs), max: Math.max(...hs), ascent, descent });
     } catch {
       setProfile(null);
     } finally {
@@ -155,8 +159,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     L.circleMarker(ll, { radius: 5, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 1, interactive: false }).addTo(layer);
     const label = vertexLabel(L, ll, "표고 조회 중…", layer);
     try {
-      const h = await getElevation(ll.lat, ll.lng);
-      label.setIcon(L.divIcon({ className: "sr-measure-label is-elev", html: `<span>EL. ${h.toFixed(1)} m</span>`, iconSize: [0, 0] }));
+      const { h, precise } = await getElevation(ll.lat, ll.lng);
+      const tag = precise ? "" : ` <small title="${ELEVATION_SOURCE.coarse}">(30m 참고)</small>`;
+      label.setIcon(L.divIcon({ className: "sr-measure-label is-elev", html: `<span>EL. ${h.toFixed(1)} m${tag}</span>`, iconSize: [0, 0] }));
     } catch {
       label.setIcon(L.divIcon({ className: "sr-measure-label", html: `<span>표고 조회 실패</span>`, iconSize: [0, 0] }));
     }
@@ -448,7 +453,14 @@ function ProfilePanel({ profile: p, loading, onClose }: { profile: Profile | nul
             <span>누적 오르막 {p.ascent.toFixed(0)} m · 내리막 {p.descent.toFixed(0)} m</span>
             <span>{fmtDist(p.total)}</span>
           </div>
-          <div className="mt-2 text-[10px] text-slate-400">{ELEVATION_NOTE}</div>
+          <div className={`mt-2 text-[10px] ${p.preciseRatio === 1 ? "text-emerald-600" : "text-slate-400"}`}>
+            표고:{" "}
+            {p.preciseRatio === 1
+              ? ELEVATION_SOURCE.precise
+              : p.preciseRatio === 0
+                ? ELEVATION_SOURCE.coarse
+                : `일부 구간 정밀 표고 (${Math.round(p.preciseRatio * 100)}%), 나머지 30m 참고값`}
+          </div>
         </div>
       )}
     </div>

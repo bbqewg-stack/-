@@ -76,3 +76,8 @@ html, body {
 .sr-measure-label.is-elev span {
   color: #fdba74;
 }
+.sr-measure-label.is-elev small {
+  font-size: 10px;
+  font-weight: 400;
+  color: #cbd5e1;
+}
