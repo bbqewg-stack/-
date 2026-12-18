@@ -18,6 +18,8 @@ export interface SiteReview3DHandle {
   flyToPoint: (lat: number, lng: number) => void;
   /** 이격거리 범위 전체가 보이게 */
   fitSetback: () => void;
+  /** 부지 전체를 북쪽 위로 내려다보기 (음영 지도 확인용). rightPad: 오른쪽 패널 폭(px) */
+  fitSite: (rightPad?: number) => void;
   /** 현재 3D 화면 캡처 (라벨 포함). cropRight: 오른쪽에서 잘라낼 CSS px (분석 패널 영역) */
   capture: (cropRight?: number) => Promise<{ data: string; w: number; h: number } | null>;
 }
@@ -40,6 +42,8 @@ interface Props {
   buildings?: SetbackBuilding[];
   /** 경사도·음영 지도 이미지 (지형 위에 덮어 표시) */
   overlays?: MapOverlay[];
+  /** 마우스 위치의 오버레이 값 (HTML) — 없으면 툴팁 없음 */
+  probe?: (lng: number, lat: number) => string | null;
 }
 
 const PITCH = 62;
@@ -60,7 +64,7 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [], overlays = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [], overlays = [], probe },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -86,6 +90,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays });
   dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays };
   const overlayIds = useRef<string[]>([]);
+  const probeRef = useRef(probe);
+  probeRef.current = probe;
 
   const fitBox = (box: Box, animate: boolean, maxZoom = 17.2) => {
     const map = mapRef.current;
@@ -332,6 +338,14 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
         const id = e.features?.[0]?.properties?.id as string | undefined;
         if (id) onSelectRef.current(id);
       });
+      // 음영 지도 칸 값 툴팁
+      const tip = new ml.Popup({ closeButton: false, closeOnClick: false, className: "sr-probe", offset: 14, maxWidth: "360px" });
+      map.on("mousemove", e => {
+        const html = probeRef.current?.(e.lngLat.lng, e.lngLat.lat);
+        if (html) tip.setLngLat(e.lngLat).setHTML(html).addTo(map);
+        else tip.remove();
+      });
+      map.getCanvas().addEventListener("mouseleave", () => tip.remove());
       map.on("mouseenter", "parcels-fill", () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", "parcels-fill", () => (map.getCanvas().style.cursor = ""));
 
@@ -422,6 +436,16 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
     },
     flyToPoint(lat, lng) {
       flyToPoint(lat, lng, true);
+    },
+    fitSite(rightPad = 0) {
+      const map = mapRef.current, box = allBox();
+      if (!map || !Number.isFinite(box[0])) return;
+      const cam = map.cameraForBounds([[box[0], box[1]], [box[2], box[3]]], {
+        padding: { top: 120, bottom: 90, left: 90, right: 90 + rightPad },
+        bearing: 0,
+        maxZoom: 18.2,
+      });
+      if (cam) map.flyTo({ ...cam, pitch: 35, bearing: 0, duration: 1200, essential: true });
     },
     fitSetback() {
       const sb = dataRef.current.setback;

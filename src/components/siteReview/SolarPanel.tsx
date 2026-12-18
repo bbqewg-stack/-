@@ -46,7 +46,10 @@ interface Props {
   capture3d: () => Promise<{ data: string; w: number; h: number } | null>;
   /** 부지 음영 지도 대상 (조회 완료 필지) */
   siteParcels: ReviewParcel[];
-  onOverlays: (o: MapOverlay[]) => void;
+  /** 음영 지도 이미지 + 지도 툴팁·범례용 결과 */
+  onOverlays: (o: MapOverlay[], shade: { map: ShadeMap; metric: ShadeMetric } | null) => void;
+  /** 3D 지도를 부지 전체가 보이게 */
+  onFitSite: () => void;
   /** 주변 임야 위치 (수목 적용 범위) */
   forest: ForestMask | null;
 }
@@ -70,7 +73,7 @@ const SHADE = "#64748b";
 
 const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
 
-export default function SolarPanel({ point, picking, onTogglePick, onClose, onRays, capture3d, siteParcels, onOverlays, forest }: Props) {
+export default function SolarPanel({ point, picking, onTogglePick, onClose, onRays, capture3d, siteParcels, onOverlays, onFitSite, forest }: Props) {
   const [year] = useState(() => new Date().getFullYear());
   const [dateKey, setDateKey] = useState<DateKey>("winter");
   const [custom, setCustom] = useState(() => {
@@ -149,7 +152,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
 
   // ── 부지 음영 지도 (요청 시 계산, 조건이 바뀌면 다시 계산) ──
   const [shadeOn, setShadeOn] = useState(false);
-  const [metric, setMetric] = useState<ShadeMetric>("loss");
+  const [metric, setMetric] = useState<ShadeMetric>("winter");
   const shadeKey =
     shadeOn && !weatherLoading && siteParcels.length
       ? `${siteParcels.map(p => p.id).join(",")}|${treeOn ? treeH : 0}|${tilt}|${azimuth}|${weather ? 1 : 0}|${forest ? `${forest.x0},${forest.y0},${forest.w},${forest.h},${forest.forestCount}` : "-"}`
@@ -173,7 +176,10 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
   const shadeBusy = !!shadeKey && shade.key !== shadeKey;
   const shadeFailed = !!shadeKey && shade.key === shadeKey && !!shade.error;
   useEffect(() => {
-    onOverlays(shadeMap ? shadeMap.layers.map((l, i) => ({ id: `shade-${i}`, url: shadeImage(l, metric), bounds: l.bounds, opacity: 0.72 })) : []);
+    onOverlays(
+      shadeMap ? shadeMap.layers.map((l, i) => ({ id: `shade-${i}`, url: shadeImage(l, metric), bounds: l.bounds, opacity: 0.86 })) : [],
+      shadeMap ? { map: shadeMap, metric } : null,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shadeMap, metric]);
   const hourly = useMemo(
@@ -439,8 +445,8 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
               right={
                 shadeMap && (
                   <div className="flex rounded-md ring-1 ring-slate-200 p-0.5">
-                    <Seg small active={metric === "loss"} onClick={() => setMetric("loss")}>연간 손실</Seg>
                     <Seg small active={metric === "winter"} onClick={() => setMetric("winter")}>동지 일조</Seg>
+                    <Seg small active={metric === "loss"} onClick={() => setMetric("loss")}>연간 손실</Seg>
                   </div>
                 )
               }
@@ -453,8 +459,12 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
                 progress={shadeProgress}
                 map={shadeMap}
                 metric={metric}
-                onStart={() => setShadeOn(true)}
+                onStart={() => {
+                  setShadeOn(true);
+                  onFitSite();
+                }}
                 onStop={() => setShadeOn(false)}
+                onFit={onFitSite}
               />
             </Section>
 
@@ -846,16 +856,17 @@ function HourlyTable({ rows }: { rows: HourlyRow[] }) {
 }
 
 function ShadeSection({
-  hasSite, on, busy, failed, progress, map, metric, onStart, onStop,
+  hasSite, on, busy, failed, progress, map, metric, onStart, onStop, onFit,
 }: {
-  hasSite: boolean; on: boolean; busy: boolean; failed: boolean; progress: number; map: ShadeMap | null; metric: ShadeMetric; onStart: () => void; onStop: () => void;
+  hasSite: boolean; on: boolean; busy: boolean; failed: boolean; progress: number; map: ShadeMap | null; metric: ShadeMetric;
+  onStart: () => void; onStop: () => void; onFit: () => void;
 }) {
   if (!hasSite) return <p className="text-[12.5px] text-slate-400">필지를 조회하면 부지 전체의 음영 분포를 지도에 표시할 수 있습니다.</p>;
   if (!on)
     return (
       <div className="rounded-md ring-1 ring-slate-200 px-3.5 py-3 flex items-center gap-3">
         <p className="flex-1 text-[12.5px] leading-relaxed text-slate-500 break-keep">
-          대상 필지를 격자로 나눠 칸마다 주변 지형·수목을 따로 계산합니다. 부지 안에서 <b className="text-slate-700">그늘이 많이 지는 곳</b>을 색으로 확인하세요.
+          대상 필지를 약 4m 칸으로 나눠 칸마다 주변 지형·수목을 따로 계산합니다. 부지 안에서 <b className="text-slate-700">그늘이 지는 곳</b>을 색으로 확인하세요.
         </p>
         <button onClick={onStart} className="shrink-0 h-9 px-3.5 rounded-md text-white text-[13px] font-semibold hover:opacity-90" style={{ background: NAVY }}>
           음영 지도 만들기
@@ -878,20 +889,49 @@ function ShadeSection({
       </div>
     );
   const st = map.stats;
-  const classes = metric === "loss" ? LOSS_CLASSES : WINTER_CLASSES;
+  const winter = metric === "winter";
+  const classes = winter ? WINTER_CLASSES : LOSS_CLASSES;
   const grades = [
-    { label: "양호 <3%", v: st.grade[0], color: "#15803d" },
-    { label: "보통 3~8%", v: st.grade[1], color: "#eab308" },
-    { label: "주의 ≥8%", v: st.grade[2], color: "#dc2626" },
+    { label: "양호", range: "3% 미만", v: st.grade[0], color: "#15803d" },
+    { label: "보통", range: "3~8%", v: st.grade[1], color: "#eab308" },
+    { label: "주의", range: "8% 이상", v: st.grade[2], color: "#dc2626" },
   ];
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-3 rounded-md ring-1 ring-slate-200 divide-x divide-slate-200 text-center">
-        <Clock label="평균 손실" value={pct(st.mean)} strong />
-        <Clock label="손실 범위" value={`${pct(st.min, 1)}~${pct(st.max, 1)}`} />
-        <Clock label="동지 일조 (평균)" value={`${st.winterMean.toFixed(1)}h`} strong />
+    <div className="space-y-3.5">
+      {/* 핵심 수치: 선택한 지표를 크게 */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className={`rounded-md px-3.5 py-2.5 ring-1 ${winter ? "ring-sky-300 bg-sky-50/60" : "ring-slate-200"}`}>
+          <div className="text-[12px] font-semibold text-slate-500">동지 일조시간 (부지 평균)</div>
+          <div className="text-[22px] font-bold text-slate-900 tabular-nums leading-tight mt-0.5">{st.winterMean.toFixed(1)}시간</div>
+          <div className="text-[11.5px] text-slate-500 tabular-nums">가장 짧은 곳 {st.winterMin.toFixed(1)}h · 긴 곳 {st.winterMax.toFixed(1)}h</div>
+        </div>
+        <div className={`rounded-md px-3.5 py-2.5 ring-1 ${!winter ? "ring-sky-300 bg-sky-50/60" : "ring-slate-200"}`}>
+          <div className="text-[12px] font-semibold text-slate-500">연간 음영 손실 (부지 평균)</div>
+          <div className="text-[22px] font-bold text-slate-900 tabular-nums leading-tight mt-0.5">{pct(st.mean)}</div>
+          <div className="text-[11.5px] text-slate-500 tabular-nums">
+            직사광 {pct(st.beamMean)}p · 하늘 가림 {pct(st.skyMean)}p
+          </div>
+        </div>
       </div>
+
+      {/* 지도 색 범례 */}
       <div>
+        <div className="text-[12px] font-semibold text-slate-600 mb-1">지도 색 — {winter ? "동지 일조시간" : "연간 음영 손실률"}</div>
+        <div className="flex rounded overflow-hidden ring-1 ring-slate-200">
+          {(winter ? [...classes].reverse() : classes).map(c => (
+            <div key={c.label} className="flex-1 h-2.5" style={{ background: c.color }} />
+          ))}
+        </div>
+        <div className="flex text-[11px] text-slate-500 mt-1">
+          {(winter ? [...classes].reverse() : classes).map(c => (
+            <div key={c.label} className="flex-1 text-center whitespace-nowrap">{c.label.replace("시간", "h")}</div>
+          ))}
+        </div>
+      </div>
+
+      {/* 손실 등급 면적 */}
+      <div>
+        <div className="text-[12px] font-semibold text-slate-600 mb-1">연간 손실 등급별 면적</div>
         <div className="flex h-3 rounded overflow-hidden ring-1 ring-slate-200">
           {grades.map(g => g.v > 0 && <div key={g.label} style={{ width: `${g.v * 100}%`, background: g.color }} title={`${g.label} ${pct(g.v, 0)}`} />)}
         </div>
@@ -899,26 +939,26 @@ function ShadeSection({
           {grades.map(g => (
             <span key={g.label} className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-sm" style={{ background: g.color }} />
-              {g.label} <b className="text-slate-900">{pct(g.v, 0)}</b>
+              {g.label} <span className="text-slate-400">{g.range}</span> <b className="text-slate-900">{pct(g.v, 0)}</b>
             </span>
           ))}
         </div>
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-slate-600">
-        <span className="font-semibold text-slate-500">{metric === "loss" ? "지도 색: 연간 손실" : "지도 색: 동지 일조시간"}</span>
-        {classes.map(c => (
-          <span key={c.label} className="flex items-center gap-1">
-            <span className="w-3 h-2.5 rounded-[2px]" style={{ background: c.color }} />
-            {c.label}
-          </span>
-        ))}
-      </div>
+
+      <p className="rounded-md bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-[12px] leading-relaxed text-slate-500 break-keep">
+        동지 일조는 <b className="text-slate-700">한겨울 정오 전후 직사광</b>만 봅니다. 연간 손실에는 여름 아침·저녁 햇빛과
+        <b className="text-slate-700"> 하늘(산란광) 가림</b>이 함께 들어가, 동지 일조가 길어도 주변 숲·산이 하늘을 많이 가리면 손실이 크게 나옵니다.
+        지도 위에 마우스를 올리면 칸별 값을 볼 수 있습니다.
+      </p>
+
       <div className="flex items-center justify-between text-[11.5px] text-slate-400">
         <span>
-          약 {map.cellM.toFixed(0)}m 칸 · {map.cells.toLocaleString()}칸 계산 · 동지 일조 {st.winterMin.toFixed(1)}~{st.winterMax.toFixed(1)}h
-          {!map.precise && " · 30m 지형(참고)"}
+          약 {map.cellM.toFixed(0)}m 칸 · {map.cells.toLocaleString()}칸 계산{!map.precise && " · 30m 지형(참고)"}
         </span>
-        <button onClick={onStop} className="text-slate-500 hover:text-slate-800 underline underline-offset-2">지도에서 끄기</button>
+        <span className="flex gap-3">
+          <button onClick={onFit} className="text-sky-700 hover:text-sky-900 font-medium">부지 전체 보기</button>
+          <button onClick={onStop} className="text-slate-500 hover:text-slate-800 underline underline-offset-2">지도에서 끄기</button>
+        </span>
       </div>
     </div>
   );

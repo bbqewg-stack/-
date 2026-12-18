@@ -187,3 +187,24 @@ html, body {
 .sr-raster {
   image-rendering: pixelated;
 }
+
+/* 지번 글자 끄기 (지도 툴바 '지번' 버튼) */
+.sr-hide-jibun .sr-target-label,
+.sr-hide-jibun .sr-nb-label,
+.sr-hide-jibun .sr-3d-label {
+  display: none;
+}
+
+/* 3D 음영 칸 툴팁 */
+.sr-probe .maplibregl-popup-content {
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.92);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.sr-probe .maplibregl-popup-tip {
+  display: none;
+}

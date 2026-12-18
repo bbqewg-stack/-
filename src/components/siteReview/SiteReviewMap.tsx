@@ -32,6 +32,8 @@ interface Props {
   buildings?: SetbackBuilding[];
   /** 경사도·음영 지도 이미지 (있으면 필지 채움을 옅게) */
   overlays?: MapOverlay[];
+  /** 마우스 위치의 오버레이 값 (HTML) — 없으면 툴팁 없음 */
+  probe?: (lng: number, lat: number) => string | null;
 }
 
 interface Profile {
@@ -61,7 +63,7 @@ function shortJibun(label: string) {
 export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
 
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [], overlays = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [], overlays = [], probe },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,6 +78,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const overlayLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const overlaysRef = useRef(overlays);
   overlaysRef.current = overlays;
+  const probeRef = useRef(probe);
+  probeRef.current = probe;
+  const probeTipRef = useRef<Leaflet.Tooltip | null>(null);
   const setbackDataRef = useRef({ setback, buildings });
   setbackDataRef.current = { setback, buildings };
   const polyById = useRef(new Map<string, Leaflet.GeoJSON>());
@@ -252,6 +257,13 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
         if (modeRef.current === "distance") finishDistance();
       });
       map.on("mousemove", e => {
+        // 음영 지도 칸 값 툴팁
+        const html = modeRef.current === "none" ? probeRef.current?.(e.latlng.lng, e.latlng.lat) : null;
+        if (html) {
+          if (!probeTipRef.current) probeTipRef.current = L.tooltip({ direction: "top", offset: [0, -10], className: "sr-tooltip" });
+          probeTipRef.current.setLatLng(e.latlng).setContent(html);
+          if (!map.hasLayer(probeTipRef.current)) probeTipRef.current.addTo(map);
+        } else if (probeTipRef.current && map.hasLayer(probeTipRef.current)) map.removeLayer(probeTipRef.current);
         const d = draft.current;
         if (modeRef.current !== "distance" || d.pts.length === 0) return;
         const last = d.pts[d.pts.length - 1];

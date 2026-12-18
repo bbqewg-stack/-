@@ -9,6 +9,7 @@ import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
 import { analyzeSlope, DEFAULT_SLOPE_LIMIT, overShare, SLOPE_LIMITS, slopeClasses, slopeImage, type SlopeAnalysis, type SlopeStats } from "@/lib/siteReview/slope";
 import { buildForestMask } from "@/lib/siteReview/forest";
+import { LOSS_CLASSES, shadeAt, WINTER_CLASSES, type ShadeMap, type ShadeMetric } from "@/lib/siteReview/shadeMap";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
@@ -200,6 +201,24 @@ export default function SiteReviewPage() {
   );
   // 부지 음영 지도(일조 분석)가 켜져 있으면 그것을 우선 표시
   const [solarOverlays, setSolarOverlays] = useState<MapOverlay[]>([]);
+  const [shadeInfo, setShadeInfo] = useState<{ map: ShadeMap; metric: ShadeMetric } | null>(null);
+  const onSolarOverlays = useCallback((o: MapOverlay[], info: { map: ShadeMap; metric: ShadeMetric } | null) => {
+    setSolarOverlays(o);
+    setShadeInfo(info);
+  }, []);
+  // 지도 위 마우스 위치의 음영 칸 값 (툴팁)
+  const probe = useMemo(() => {
+    const m = shadeInfo?.map;
+    if (!m) return undefined;
+    return (lng: number, lat: number) => {
+      const v = shadeAt(m, lng, lat);
+      if (!v) return null;
+      const p = (x: number) => `${(x * 100).toFixed(1)}%`;
+      return `<b>동지 일조 ${v.winter.toFixed(1)}시간</b> · 연간 손실 ${p(v.loss)}<br><span style="opacity:.75">손실 구성: 직사광 ${p(v.beamPart)}p · 하늘 가림 ${p(v.skyPart)}p · 하늘 조망 ${Math.round(v.svf * 100)}%</span>`;
+    };
+  }, [shadeInfo]);
+  // 지번 글자 표시 (넓게 볼 때 경계선이 가려지지 않게 끌 수 있음)
+  const [showLabels, setShowLabels] = useState(true);
   const overlays = solarOverlays.length ? solarOverlays : slopeOverlays;
   const siteParcels = useMemo(() => (running ? [] : parcels.filter(p => p.status === "done" && p.geometry)), [running, parcels]);
   // 수목 적용 위치: 주변 필지 중 임야 (주변 필지를 다 불러온 뒤)
@@ -365,6 +384,7 @@ export default function SiteReviewPage() {
     setSolarPicking(false);
     setSunRays(null);
     setSolarOverlays([]);
+    setShadeInfo(null);
   };
 
   const pickSolarPoint = (lat: number, lng: number) => {
@@ -581,7 +601,7 @@ export default function SiteReviewPage() {
 
         {/* ── 우측: 지도 + 결과표 ── */}
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          <div className={`relative flex-[1.35] min-h-0${view3d ? " sr-3d-on" : ""}`}>
+          <div className={`relative flex-[1.35] min-h-0${view3d ? " sr-3d-on" : ""}${showLabels ? "" : " sr-hide-jibun"}`}>
             <SiteReviewMap
               ref={mapRef}
               parcels={parcels}
@@ -593,6 +613,7 @@ export default function SiteReviewPage() {
               setback={setback}
               buildings={buildings}
               overlays={overlays}
+              probe={probe}
             />
             {view3d && (
               <div className="absolute inset-0 z-[450]">
@@ -611,6 +632,7 @@ export default function SiteReviewPage() {
                   setback={setback}
                   buildings={buildings}
                   overlays={overlays}
+                  probe={probe}
                 />
               </div>
             )}
@@ -630,6 +652,12 @@ export default function SiteReviewPage() {
                 {neighborState === "loading" && <span className="ml-1.5 text-slate-400">불러오는 중</span>}
                 {neighborState === "done" && <span className="ml-1.5 text-slate-400 tabular-nums">{fmt(neighbors.length)}</span>}
                 {neighborState === "error" && <span className="ml-1.5 text-amber-600">일부 실패</span>}
+              </MapButton>
+              <MapButton onClick={() => setShowLabels(v => !v)} active={showLabels}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <path d="M4 7V5h16v2M9 19h6M12 5v14" />
+                </svg>
+                지번
               </MapButton>
               <label
                 className="h-8 flex items-center gap-1 rounded-md bg-white/95 shadow-lg ring-1 ring-black/5 pl-2.5 pr-1 text-[12px] text-slate-500"
@@ -786,6 +814,20 @@ export default function SiteReviewPage() {
                 <span className="w-3.5 h-2.5 rounded-[2px] border border-white bg-slate-500" />
                 주변 필지
               </div>
+              {shadeInfo && (
+                <>
+                  <div className="border-t border-slate-200 my-1.5" />
+                  <div className="font-semibold text-slate-800 text-[11px]">
+                    부지 음영 · {shadeInfo.metric === "winter" ? "동지 일조시간" : "연간 손실"}
+                  </div>
+                  {(shadeInfo.metric === "winter" ? WINTER_CLASSES : LOSS_CLASSES).map(c => (
+                    <div key={c.label} className="flex items-center gap-2">
+                      <span className="w-3.5 h-2.5 rounded-[2px]" style={{ background: c.color }} />
+                      {c.label}
+                    </div>
+                  ))}
+                </>
+              )}
               {slopeOn && !solarOverlays.length && (
                 <SlopeLegend analysis={slope} loading={slopeLoading} error={!!slopeData.error && slopeData.key === slopeKey} limit={slopeLimit} />
               )}
@@ -848,7 +890,8 @@ export default function SiteReviewPage() {
                 onRays={setSunRays}
                 capture3d={() => map3dRef.current?.capture(SOLAR_PANEL_W + 70) ?? Promise.resolve(null)}
                 siteParcels={siteParcels}
-                onOverlays={setSolarOverlays}
+                onOverlays={onSolarOverlays}
+                onFitSite={() => map3dRef.current?.fitSite(SOLAR_PANEL_W + 70)}
                 forest={forest}
               />
             )}

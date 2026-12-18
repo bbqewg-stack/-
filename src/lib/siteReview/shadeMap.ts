@@ -28,6 +28,35 @@ export interface ShadeLayer {
   loss: Float32Array;
   /** 픽셀별 동지 일조시간(h), 부지 밖 NaN */
   winter: Float32Array;
+  /** 연간 손실 중 직사광 가림 몫 (0~1) */
+  beamPart: Float32Array;
+  /** 연간 손실 중 하늘(산란광) 가림 몫 (0~1) */
+  skyPart: Float32Array;
+  /** 하늘 조망 계수 (0~1) */
+  svf: Float32Array;
+}
+
+export interface ShadeProbe {
+  loss: number;
+  winter: number;
+  beamPart: number;
+  skyPart: number;
+  svf: number;
+}
+
+/** 지도 위치의 칸 값 (부지 밖이면 null) */
+export function shadeAt(map: ShadeMap, lng: number, lat: number): ShadeProbe | null {
+  const merc = (la: number) => Math.log(Math.tan(Math.PI / 4 + (la * Math.PI) / 360));
+  for (const l of map.layers) {
+    const [w, s, e, n] = l.bounds;
+    if (lng < w || lng > e || lat < s || lat > n) continue;
+    const x = Math.floor(((lng - w) / (e - w)) * l.w);
+    const y = Math.floor(((merc(n) - merc(lat)) / (merc(n) - merc(s))) * l.h);
+    const i = Math.min(l.h - 1, y) * l.w + Math.min(l.w - 1, x);
+    if (Number.isNaN(l.loss[i])) continue;
+    return { loss: l.loss[i], winter: l.winter[i], beamPart: l.beamPart[i], skyPart: l.skyPart[i], svf: l.svf[i] };
+  }
+  return null;
 }
 
 export interface ShadeStats {
@@ -39,6 +68,9 @@ export interface ShadeStats {
   winterMean: number;
   winterMin: number;
   winterMax: number;
+  /** 평균 손실 중 직사광 가림 / 하늘 가림 몫 */
+  beamMean: number;
+  skyMean: number;
 }
 
 export interface ShadeMap {
@@ -116,7 +148,7 @@ export async function computeShadeMap(o: ShadeOptions): Promise<ShadeMap> {
   const nAz = 360 / AZ_STEP;
   const dirs = Array.from({ length: nAz }, (_, i) => [Math.sin(i * AZ_STEP * RAD), Math.cos(i * AZ_STEP * RAD)]);
   const layers: ShadeLayer[] = [];
-  const all: { loss: number; winter: number; w: number }[] = [];
+  const all: { loss: number; winter: number; beam: number; sky: number; w: number }[] = [];
   let precise = true, cellM = 0, cells = 0;
   const groupList = [...groups.values()];
 
@@ -179,6 +211,9 @@ export async function computeShadeMap(o: ShadeOptions): Promise<ShadeMap> {
 
     const lossPx = new Float32Array(w * h).fill(NaN);
     const winterPx = new Float32Array(w * h).fill(NaN);
+    const beamPx = new Float32Array(w * h).fill(NaN);
+    const skyPx = new Float32Array(w * h).fill(NaN);
+    const svfPx = new Float32Array(w * h).fill(NaN);
     const angles = new Float32Array(nAz);
     const cw = Math.ceil(w / k), ch = Math.ceil(h / k);
     const todo: [number, number][] = [];
@@ -229,6 +264,8 @@ export async function computeShadeMap(o: ShadeOptions): Promise<ShadeMap> {
       let beamLit = 0;
       for (let i = 0; i < table.n; i++) if (table.alt[i] > at(table.az[i])) beamLit += beamW[i];
       const loss = total > 0 ? 1 - (beamLit + skyFree * svf + gnd) / total : 0;
+      const beamPart = total > 0 ? (beamFree - beamLit) / total : 0;
+      const skyPart = total > 0 ? (skyFree * (1 - svf)) / total : 0;
       let winter = 0;
       for (const s of winterDay.steps) if (s.alt > at(s.az)) winter += 5;
       winter /= 60;
@@ -240,16 +277,19 @@ export async function computeShadeMap(o: ShadeOptions): Promise<ShadeMap> {
           if (!site[i]) continue;
           lossPx[i] = loss;
           winterPx[i] = winter;
+          beamPx[i] = beamPart;
+          skyPx[i] = skyPart;
+          svfPx[i] = svf;
           weight++;
         }
-      all.push({ loss, winter, w: weight });
+      all.push({ loss, winter, beam: beamPart, sky: skyPart, w: weight });
       cells++;
       if (t % 12 === 0) {
         o.onProgress?.((gi + t / todo.length) / groupList.length);
         await tick();
       }
     }
-    layers.push({ bounds: gridBounds(grid), w, h, loss: lossPx, winter: winterPx });
+    layers.push({ bounds: gridBounds(grid), w, h, loss: lossPx, winter: winterPx, beamPart: beamPx, skyPart: skyPx, svf: svfPx });
   }
 
   if (all.length === 0) throw new Error("계산 가능한 칸이 없습니다");
@@ -264,6 +304,8 @@ export async function computeShadeMap(o: ShadeOptions): Promise<ShadeMap> {
     winterMean: all.reduce((s, c) => s + c.winter * c.w, 0) / W,
     winterMin: Math.min(...all.map(c => c.winter)),
     winterMax: Math.max(...all.map(c => c.winter)),
+    beamMean: all.reduce((s, c) => s + c.beam * c.w, 0) / W,
+    skyMean: all.reduce((s, c) => s + c.sky * c.w, 0) / W,
   };
   o.onProgress?.(1);
   return { layers, stats, cellM, cells, precise };
