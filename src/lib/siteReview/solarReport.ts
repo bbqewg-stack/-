@@ -2,8 +2,10 @@
 // 1. 결과 요약 (3D 태양 광선 화면 + 분석 조건 + 핵심 지표 + 종합 의견)
 // 2. 태양 궤적도 · 월별 음영 손실 (편집 가능한 차트·표)
 // 3. 시간대별 태양 위치 · 모듈 입사각 + 산정 기준
-import type { AnnualResult, DayResult, HourlyRow } from "./solar";
-import { fmtClock, fmtDuration, lossGradeOf } from "./solar";
+// 4. 부지 음영 분포 (음영 지도를 만든 경우)
+import type { AnnualResult, DayResult, HourlyRow, MonthlyWeather } from "./solar";
+import { fmtClock, fmtDuration, lossGradeOf, PERFORMANCE_RATIO } from "./solar";
+import { LOSS_CLASSES, WINTER_CLASSES, type ShadeMetric, type ShadeStats } from "./shadeMap";
 
 export interface SolarReportData {
   pointLabel: string;
@@ -18,6 +20,8 @@ export interface SolarReportData {
   azimuthLabel: string;
   treeOn: boolean;
   treeH: number;
+  /** 수목 적용 범위 설명 */
+  treeBasis: string;
   annual: AnnualResult;
   annualTerrain: AnnualResult | null;
   day: DayResult;
@@ -27,6 +31,10 @@ export interface SolarReportData {
   mapImage: { data: string; w: number; h: number } | null;
   /** 태양 궤적도 (data URL) */
   sunPathImage: { data: string; w: number; h: number } | null;
+  /** 위성 기상자료 (없으면 맑은 날 기준) */
+  weather: MonthlyWeather | null;
+  /** 부지 음영 지도 결과 */
+  shade: { stats: ShadeStats; cellM: number; cells: number; metric: ShadeMetric } | null;
 }
 
 const FONT = "Malgun Gothic";
@@ -75,7 +83,8 @@ export async function exportSolarPptx(d: SolarReportData) {
   const logo = await loadImage("/company-logo.png").catch(() => null);
   const today = new Date();
   const stamp = `${today.getFullYear()}.${String(today.getMonth() + 1).padStart(2, "0")}.${String(today.getDate()).padStart(2, "0")}`;
-  const total = 3;
+  const total = d.shade ? 4 : 3;
+  const irr = d.weather ? `${d.weather.source} 월평균 일사량(${d.weather.period})` : "맑은 날 모델 (기상자료 미반영)";
 
   type Slide = ReturnType<typeof pptx.addSlide>;
   const frame = (title: string, sub: string, page: number): Slide => {
@@ -119,7 +128,7 @@ export async function exportSolarPptx(d: SolarReportData) {
     s.addText("종합 의견", { x: M, y: remY, w: 3, h: 0.28, fontFace: FONT, fontSize: 12, bold: true, color: NAVY });
     s.addText(
       d.remarks.map(t => ({ text: t, options: { bullet: { code: "25AA", indent: 12 }, breakLine: true } })),
-      { x: M, y: remY + 0.32, w: leftW, h: bottom - remY - 0.32, fontFace: FONT, fontSize: 10, color: INK, valign: "top", paraSpaceAfter: 2, margin: 0 },
+      { x: M, y: remY + 0.32, w: leftW, h: bottom - remY - 0.32, fontFace: FONT, fontSize: d.remarks.length > 5 ? 9 : 10, color: INK, valign: "top", paraSpaceAfter: 2, margin: 0 },
     );
 
     // 우측: 지표 + 개요
@@ -128,7 +137,12 @@ export async function exportSolarPptx(d: SolarReportData) {
     const gradeColor = grade === "양호" ? "059669" : grade === "보통" ? "D97706" : "DC2626";
     const kpis = [
       { label: "연간 음영 손실", value: pct(d.annual.totalLoss), note: d.annualTerrain ? `지형만 ${pct(d.annualTerrain.totalLoss)}` : `판정: ${grade}`, color: gradeColor },
-      { label: "직달 일사 손실", value: pct(d.annual.beamLoss), note: d.annualTerrain ? `지형만 ${pct(d.annualTerrain.beamLoss)}` : "직사광 차단 비율", color: NAVY },
+      {
+        label: "예상 발전시간",
+        value: `${(d.annual.specificYield / 365).toFixed(2)}h/일`,
+        note: `1kW당 연 ${Math.round(d.annual.specificYield).toLocaleString()}kWh · PR ${PERFORMANCE_RATIO * 100}%${d.weather ? "" : " (맑은 날)"}`,
+        color: NAVY,
+      },
       { label: `${d.dateLabel} 일조`, value: fmtDuration(d.day.litMinutes), note: `${fmtClock(d.day.firstLit)} ~ ${fmtClock(d.day.lastLit)}`, color: NAVY },
       { label: "경사면 일사 이득", value: `${d.annual.tiltGain >= 1 ? "+" : ""}${pct(d.annual.tiltGain - 1)}`, note: "수평면 대비", color: NAVY },
     ];
@@ -149,7 +163,8 @@ export async function exportSolarPptx(d: SolarReportData) {
       ["지형 자료", d.precise ? "국토지리정보원 1:5,000 등고선 (정밀)" : "위성 지형 약 30m (참고)"],
       ["하늘 조망 계수", pct(d.svf, 0)],
       ["모듈 조건", `경사 ${d.tilt}° · 방위 ${d.azimuth}° (${d.azimuthLabel})`],
-      ["수목 가정", d.treeOn ? `지점 40m 밖 수목 ${d.treeH}m` : "미적용 (지형만)"],
+      ["수목 가정", d.treeOn ? `${d.treeH}m · ${d.treeBasis}` : "미적용 (지형만)"],
+      ["일사 자료", d.weather ? `${d.weather.source} (${d.weather.period})` : "맑은 날 모델"],
       ["일출 / 일몰", `${fmtClock(d.day.rise)} / ${fmtClock(d.day.set)} (${d.dateLabel})`],
     ];
     s.addTable(
@@ -259,11 +274,77 @@ export async function exportSolarPptx(d: SolarReportData) {
       [
         "태양 위치: NOAA 천문 알고리즘 (대기 굴절 보정)",
         `지평선: 반경 3km ${d.precise ? "정밀 표고(1:5,000 등고선)" : "지형 자료"} + 10km 광역 지형, 지구 곡률 반영`,
-        "일사량: 맑은 날 모델(직달·산란·지면반사), 10분 간격 연간 계산",
-        d.treeOn ? `수목: 분석 지점 40m 밖 지표에 ${d.treeH}m 일괄 가산 (보수적 가정)` : "수목: 미반영 (지형만)",
+        `일사량: ${irr}, 직달·산란 분리 · 10분 간격 연간 계산`,
+        `발전량: 모듈면 일사량 × 성능비 ${PERFORMANCE_RATIO * 100}% (인버터·온도·배선 손실 포함, 음영 별도)`,
+        d.treeOn ? `수목: ${d.treeBasis}에 ${d.treeH}m 가산, 대상 필지는 벌채 가정` : "수목: 미반영 (지형만)",
         "건물·구조물은 반영되지 않으며, 실제 발전량은 기상 조건에 따라 달라집니다.",
       ].map(t => ({ text: t, options: { bullet: true, breakLine: true } })),
       { x: rx + 0.18, y: y2 + 0.42, w: rw - 0.3, h: H - 0.65 - y2 - 0.5, fontFace: FONT, fontSize: 9.5, color: INK, valign: "top", paraSpaceAfter: 4 },
+    );
+  }
+
+  // ── 4. 부지 음영 분포 ──
+  if (d.shade) {
+    const sh = d.shade, st = sh.stats;
+    const s = frame("부지 음영 분포", `대상 필지 전체 · 약 ${sh.cellM.toFixed(0)}m 칸 ${sh.cells.toLocaleString()}개 개별 계산  |  ${condition}`, 4);
+    const top = 1.45, leftW = 7.55;
+    if (d.mapImage) {
+      const f = fit(d.mapImage, M, top, leftW, 4.9);
+      s.addImage({ data: d.mapImage.data, x: f.x, y: f.y, w: f.w, h: f.h });
+      s.addText(`3D 지형 위 부지 음영 지도 — 색: ${sh.metric === "loss" ? "연간 음영 손실률" : "동지 일조시간"}`, {
+        x: M, y: f.y + f.h + 0.03, w: leftW, h: 0.26, fontFace: FONT, fontSize: 9, color: SUB,
+      });
+    }
+    const rx = M + leftW + 0.3, rw = W - M - rx;
+    const kw = (rw - 0.15) / 2, kh = 1.05;
+    const box = (i: number, label: string, value: string, note: string) => {
+      const x = rx + (i % 2) * (kw + 0.15), y = top + Math.floor(i / 2) * (kh + 0.15);
+      s.addShape("rect", { x, y, w: kw, h: kh, fill: { color: "FFFFFF" }, line: { color: LINE, width: 1 } });
+      s.addShape("rect", { x, y, w: 0.05, h: kh, fill: { color: NAVY }, line: { color: NAVY } });
+      s.addText(label, { x: x + 0.15, y: y + 0.08, w: kw - 0.2, h: 0.25, fontFace: FONT, fontSize: 9.5, color: SUB, bold: true });
+      s.addText(value, { x: x + 0.15, y: y + 0.32, w: kw - 0.2, h: 0.42, fontFace: FONT, fontSize: 20, bold: true, color: INK });
+      s.addText(note, { x: x + 0.15, y: y + 0.74, w: kw - 0.2, h: 0.24, fontFace: FONT, fontSize: 8.5, color: SUB });
+    };
+    box(0, "부지 평균 음영 손실", pct(st.mean), `범위 ${pct(st.min)} ~ ${pct(st.max)}`);
+    box(1, "동지 일조시간 (평균)", `${st.winterMean.toFixed(1)}시간`, `범위 ${st.winterMin.toFixed(1)} ~ ${st.winterMax.toFixed(1)}시간`);
+
+    const gy = top + kh + 0.4;
+    s.addText("손실 등급별 면적 비율", { x: rx, y: gy, w: rw, h: 0.28, fontFace: FONT, fontSize: 11, bold: true, color: NAVY });
+    const grades = [
+      { label: "양호 (3% 미만)", v: st.grade[0], color: "15803D" },
+      { label: "보통 (3~8%)", v: st.grade[1], color: "EAB308" },
+      { label: "주의 (8% 이상)", v: st.grade[2], color: "DC2626" },
+    ];
+    let bx = rx;
+    for (const g of grades) {
+      if (g.v <= 0) continue;
+      s.addShape("rect", { x: bx, y: gy + 0.34, w: rw * g.v, h: 0.26, fill: { color: g.color }, line: { color: "FFFFFF", width: 1 } });
+      bx += rw * g.v;
+    }
+    s.addTable(
+      grades.map(g => [
+        { text: "■ ", options: { color: g.color, bold: true } },
+        { text: g.label, options: { color: INK } },
+        { text: pct(g.v, 1), options: { color: INK, bold: true, align: "right" as const } },
+      ]),
+      { x: rx, y: gy + 0.72, w: rw, colW: [0.3, rw - 1.3, 1.0], fontFace: FONT, fontSize: 10, rowH: 0.3, border: { type: "none" }, valign: "middle", margin: 0.03 },
+    );
+
+    const ly = gy + 1.75;
+    const classes = sh.metric === "loss" ? LOSS_CLASSES : WINTER_CLASSES;
+    s.addText(`지도 범례 — ${sh.metric === "loss" ? "연간 음영 손실률" : "동지 일조시간"}`, { x: rx, y: ly, w: rw, h: 0.28, fontFace: FONT, fontSize: 11, bold: true, color: NAVY });
+    classes.forEach((c, i) => {
+      const x = rx + (i % 3) * (rw / 3), y = ly + 0.36 + Math.floor(i / 3) * 0.3;
+      s.addShape("rect", { x, y: y + 0.06, w: 0.28, h: 0.18, fill: { color: c.color.slice(1).toUpperCase() }, line: { color: c.color.slice(1).toUpperCase() } });
+      s.addText(c.label, { x: x + 0.34, y, w: rw / 3 - 0.36, h: 0.3, fontFace: FONT, fontSize: 9.5, color: INK, valign: "middle" });
+    });
+    s.addText(
+      [
+        "칸마다 반경 400m는 정밀 표고로 직접 탐색하고, 그 밖(최대 10km)은 부지 중심의 원거리 지평선을 공유합니다.",
+        d.treeOn ? `수목 ${d.treeH}m: ${d.treeBasis} · 부지 안은 벌채 가정` : "수목 미반영 (지형만)",
+        "연간 손실이 큰 칸은 모듈 배치에서 제외하거나 이격을 검토하세요.",
+      ].map(t => ({ text: t, options: { bullet: true, breakLine: true } })),
+      { x: rx, y: ly + 1.05, w: rw, h: H - 0.65 - (ly + 1.05), fontFace: FONT, fontSize: 9, color: SUB, valign: "top", paraSpaceAfter: 3 },
     );
   }
 

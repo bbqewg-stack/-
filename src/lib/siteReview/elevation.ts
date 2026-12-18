@@ -3,10 +3,10 @@
 //        사내 NAS 원본을 /api/dem 이 중계·캐시 (원본 주소는 서버 환경변수 DEM_URL/NEXT_PUBLIC_DEM_URL)
 // 2순위: AWS Open Data Terrain Tiles z14 (약 30m, SRTM 등) — 정밀 자료가 없거나 서버에 접속되지 않을 때
 
-const TILE = 256;
+export const TILE = 256;
 const PRECISE_URL = "/api/dem";
-const PRECISE_Z = 15;
-const COARSE_Z = 14;
+export const PRECISE_Z = 15;
+export const COARSE_Z = 14;
 
 type Grid = Float32Array; // NaN = 자료 없음
 const cache = new Map<string, Promise<Grid | null>>();
@@ -25,7 +25,8 @@ async function decode(res: Response): Promise<Grid> {
   return out;
 }
 
-function tile(precise: boolean, x: number, y: number, zoom?: number): Promise<Grid | null> {
+/** 표고 타일 1장 (256×256, NaN = 자료 없음). 정밀 자료가 없으면 null */
+export function tile(precise: boolean, x: number, y: number, zoom?: number): Promise<Grid | null> {
   const z = precise ? PRECISE_Z : zoom ?? COARSE_Z;
   const k = `${precise ? "p" : "c"}/${z}/${x}/${y}`;
   let p = cache.get(k);

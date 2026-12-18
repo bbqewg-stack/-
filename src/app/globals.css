@@ -182,3 +182,8 @@ html, body {
   font-weight: 700;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
+
+/* 경사도·음영 지도 이미지: 격자 경계가 흐려지지 않게 */
+.sr-raster {
+  image-rendering: pixelated;
+}

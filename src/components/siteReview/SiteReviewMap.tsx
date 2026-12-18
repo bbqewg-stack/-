@@ -5,7 +5,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type * as Leaflet from "leaflet";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { ELEVATION_SOURCE, getElevation } from "@/lib/siteReview/elevation";
-import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+import type { MapOverlay, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { BUILDING_KIND_LABEL, type Setback, type SetbackBuilding } from "@/lib/siteReview/setback";
 
 export type MeasureMode = "none" | "distance" | "elevation";
@@ -30,6 +30,8 @@ interface Props {
   setback?: Setback | null;
   /** 이격 범위 안 건물 (용도 분류·거리) */
   buildings?: SetbackBuilding[];
+  /** 경사도·음영 지도 이미지 (있으면 필지 채움을 옅게) */
+  overlays?: MapOverlay[];
 }
 
 interface Profile {
@@ -59,7 +61,7 @@ function shortJibun(label: string) {
 export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
 
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [], overlays = [] },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -71,6 +73,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const neighborLabelRef = useRef<Leaflet.LayerGroup | null>(null);
   const measureLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const setbackLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const overlayLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const overlaysRef = useRef(overlays);
+  overlaysRef.current = overlays;
   const setbackDataRef = useRef({ setback, buildings });
   setbackDataRef.current = { setback, buildings };
   const polyById = useRef(new Map<string, Leaflet.GeoJSON>());
@@ -217,6 +222,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
         opacity: 0.85,
       }).addTo(map);
 
+      // 경사도·음영 이미지는 필지 선 아래 별도 층
+      map.createPane("srRaster").style.zIndex = "390";
+      overlayLayerRef.current = L.layerGroup().addTo(map);
       neighborLayerRef.current = L.layerGroup().addTo(map);
       neighborLabelRef.current = L.layerGroup().addTo(map);
       setbackLayerRef.current = L.layerGroup().addTo(map);
@@ -264,6 +272,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       readyRef.current = true;
       pendingRender.current();
       renderSetback();
+      renderOverlays();
     });
 
     const onKey = (e: KeyboardEvent) => {
@@ -313,6 +322,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   }
 
   // ── 대상 필지 렌더 ──
+  const dimParcels = overlays.length > 0;
   useEffect(() => {
     const render = () => {
       const L = LRef.current, tl = targetLayerRef.current, ll = targetLabelRef.current;
@@ -320,6 +330,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       tl.clearLayers();
       ll.clearLayers();
       polyById.current.clear();
+      const dim = overlaysRef.current.length > 0;
       for (const p of parcels) {
         if (p.status !== "done" || !p.geometry || !p.verdict) continue;
         const st = VERDICT_STYLE[p.verdict];
@@ -329,7 +340,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
             color: selected ? "#ffffff" : st.stroke,
             weight: selected ? 3.5 : 2,
             fillColor: st.fill,
-            fillOpacity: selected ? 0.55 : 0.38,
+            fillOpacity: dim ? 0.04 : selected ? 0.55 : 0.38,
           },
         });
         layer.on("click", e => {
@@ -362,7 +373,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     if (readyRef.current) render();
     else pendingRender.current = render;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parcels, selectedId]);
+  }, [parcels, selectedId, dimParcels]);
 
   // ── 주변 필지 렌더 ──
   useEffect(() => {
@@ -422,6 +433,22 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       icon: L.divIcon({ className: "sr-setback-label", html: `<span>부지 경계 +${setback.distance}m</span>`, iconSize: [0, 0] }),
     }).addTo(layer);
   }
+
+  // ── 경사도·음영 이미지 ──
+  function renderOverlays() {
+    const L = LRef.current, layer = overlayLayerRef.current;
+    if (!L || !layer) return;
+    layer.clearLayers();
+    for (const o of overlaysRef.current) {
+      const [w, s, e, n] = o.bounds;
+      L.imageOverlay(o.url, [[s, w], [n, e]], { pane: "srRaster", opacity: o.opacity, interactive: false, className: "sr-raster" }).addTo(layer);
+    }
+  }
+
+  useEffect(() => {
+    renderOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlays]);
 
   useEffect(() => {
     renderSetback();

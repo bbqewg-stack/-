@@ -1,10 +1,11 @@
 // 일조·음영 분석 엔진
 // - 태양 위치: NOAA Solar Calculator 알고리즘 (대기 굴절 보정 포함)
 // - 주변 지평선: 정밀 표고(등고선 기반, 3km 이내) + 저해상도 표고(10km 이내), 지구 곡률·굴절 보정
-// - 수목 옵션: 관측점 주변(40m 밖) 지표에 수목 높이를 일괄 가산 (보수적 추정)
+// - 수목 옵션: 주변 임야 필지(조회 범위 밖은 임야 가정)에 수목 높이를 가산. 임야 정보가 없으면 관측점 40m 밖 전체에 가산
 // - 일사: 맑은 날 모델(Meinel 직달 + 등방성 산란 + 지면 반사)로 모듈면 입사량 계산 → 음영 손실률
 
 import { getElevation, getElevationFar } from "./elevation";
+import { treeAt, type ForestMask } from "./forest";
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -127,18 +128,21 @@ export interface Horizon {
   svf: number;
 }
 
-export function buildHorizon(s: HorizonSamples, treeH: number): Horizon {
+export function buildHorizon(s: HorizonSamples, treeH: number, forest: ForestMask | null = null): Horizon {
   const angles = new Float32Array(s.heights.length);
   const eye = s.h0 + OBSERVER_H;
+  const mLat = 111320, mLng = 111320 * Math.cos(s.lat * RAD);
   for (let i = 0; i < s.heights.length; i++) {
     let max = 0;
     const row = s.heights[i];
+    const sx = Math.sin(i * AZ_STEP * RAD), sy = Math.cos(i * AZ_STEP * RAD);
     for (let j = 0; j < s.dists.length; j++) {
       const h = row[j];
       if (!Number.isFinite(h)) continue;
       const d = s.dists[j];
       const drop = ((d * d) / (2 * EARTH_R)) * (1 - REFRACTION_K);
-      const top = h + (treeH > 0 && d >= TREE_CLEAR ? treeH : 0) - drop;
+      const hasTree = treeH > 0 && (forest ? treeAt(forest, s.lng + (sx * d) / mLng, s.lat + (sy * d) / mLat) : d >= TREE_CLEAR);
+      const top = h + (hasTree ? treeH : 0) - drop;
       const a = Math.atan2(top - eye, d) * DEG;
       if (a > max) max = a;
     }
@@ -213,6 +217,16 @@ export interface ModuleSetup {
   azimuth: number;
 }
 
+/** 월평균 일사 기상자료 (kWh/m²·일, 1~12월) */
+export interface MonthlyWeather {
+  /** 수평면 전일사 */
+  ghi: number[];
+  /** 수평면 산란일사 */
+  dhi: number[];
+  source: string;
+  period: string;
+}
+
 export interface MonthStat {
   /** 직달 일사 음영 손실률 (0~1) */
   beamLoss: number;
@@ -222,8 +236,10 @@ export interface MonthStat {
   litHours: number;
   /** 월 평균 일조시간(h/일, 지형 무시) */
   astroHours: number;
-  /** 모듈면 입사량 (맑은 날 기준, kWh/m²·월) */
+  /** 모듈면 입사량 (음영 반영, kWh/m²·월) — 기상자료가 있으면 실측 기준, 없으면 맑은 날 기준 */
   poa: number;
+  /** 수평면 일사량 (kWh/m²·월) */
+  ghi: number;
 }
 
 export interface AnnualResult {
@@ -232,12 +248,20 @@ export interface AnnualResult {
   totalLoss: number;
   /** 모듈면/수평면 일사 비 (음영 없을 때) */
   tiltGain: number;
-  /** 연간 모듈면 입사량 (맑은 날·음영 반영, kWh/m²) */
+  /** 연간 모듈면 입사량 (음영 반영, kWh/m²) */
   poaShaded: number;
+  /** 연간 수평면 일사량 (kWh/m²) */
+  ghi: number;
+  /** 실측 기상자료 반영 여부 */
+  weather: boolean;
+  /** 1kW당 연간 예상 발전량 (kWh/kW, 성능비 PR 적용) */
+  specificYield: number;
 }
 
 const ALBEDO = 0.2;
 const SOLAR_CONST = 1361;
+/** 성능비 (인버터·온도·배선·오염 손실 — 음영 제외) */
+export const PERFORMANCE_RATIO = 0.8;
 
 function clearSky(altDeg: number) {
   const z = 90 - altDeg;
@@ -247,52 +271,121 @@ function clearSky(altDeg: number) {
   return { dni, dhi, ghi: dni * Math.sin(altDeg * RAD) + dhi };
 }
 
-export function analyzeYear(lat: number, lng: number, year: number, horizon: Horizon, mod: ModuleSetup, stepMin = 10): AnnualResult {
+/** 연간 태양 위치·맑은 날 일사 표 (10분 간격) — 지점·모듈 조건별 1회 계산 후 재사용 */
+export interface SunTable {
+  stepMin: number;
+  n: number;
+  month: Uint8Array;
+  alt: Float32Array;
+  az: Float32Array;
+  /** 모듈면 직달 (Wh/m², 맑은 날) */
+  beam: Float32Array;
+  /** 월별 합계 (Wh/m², 맑은 날): 모듈면 산란·반사, 수평면 직달·산란·전일사 */
+  sky: Float64Array;
+  gnd: Float64Array;
+  horBeam: Float64Array;
+  horDiff: Float64Array;
+  days: number[];
+  upMin: Float64Array;
+}
+
+let tableCache: { key: string; t: SunTable } | null = null;
+
+export function sunTable(lat: number, lng: number, year: number, mod: ModuleSetup, stepMin = 10): SunTable {
+  const key = `${lat.toFixed(3)},${lng.toFixed(3)},${year},${mod.tilt},${mod.azimuth},${stepMin}`;
+  if (tableCache?.key === key) return tableCache.t;
   const beta = mod.tilt * RAD;
   const skyTilt = (1 + Math.cos(beta)) / 2;
   const gndTilt = (1 - Math.cos(beta)) / 2;
-  const months: MonthStat[] = [];
-  let tBeamFree = 0, tBeamShaded = 0, tFree = 0, tShaded = 0, tGhi = 0;
   const h = stepMin / 60;
+  const month: number[] = [], alt: number[] = [], az: number[] = [], beam: number[] = [];
+  const sky = new Float64Array(12), gnd = new Float64Array(12), horBeam = new Float64Array(12), horDiff = new Float64Array(12), upMin = new Float64Array(12);
+  const days: number[] = [];
   for (let mo = 1; mo <= 12; mo++) {
-    const days = new Date(Date.UTC(year, mo, 0)).getUTCDate();
-    let beamFree = 0, beamShaded = 0, free = 0, shaded = 0, litMin = 0, upMin = 0;
-    for (let d = 1; d <= days; d++) {
+    const nd = new Date(Date.UTC(year, mo, 0)).getUTCDate();
+    days.push(nd);
+    for (let d = 1; d <= nd; d++) {
       const t0 = kstMidnightUtc(year, mo, d);
       for (let m = 0; m < 1440; m += stepMin) {
-        const { alt, az } = sunPosition(t0 + (m + stepMin / 2) * 60000, lat, lng);
-        if (alt <= 0) continue;
-        upMin += stepMin;
-        const lit = alt > horizonAt(horizon, az);
-        if (lit) litMin += stepMin;
-        const { dni, dhi, ghi } = clearSky(alt);
-        const zr = (90 - alt) * RAD;
-        const cosT = Math.cos(zr) * Math.cos(beta) + Math.sin(zr) * Math.sin(beta) * Math.cos((az - mod.azimuth) * RAD);
-        const beam = dni * Math.max(0, cosT);
-        const sky = dhi * skyTilt;
-        const gnd = ALBEDO * ghi * gndTilt;
-        beamFree += beam * h;
-        beamShaded += (lit ? beam : 0) * h;
-        free += (beam + sky + gnd) * h;
-        shaded += ((lit ? beam : 0) + sky * horizon.svf + gnd) * h;
-        tGhi += ghi * h;
+        const sp = sunPosition(t0 + (m + stepMin / 2) * 60000, lat, lng);
+        if (sp.alt <= 0) continue;
+        const cs = clearSky(sp.alt);
+        const zr = (90 - sp.alt) * RAD;
+        const cosT = Math.cos(zr) * Math.cos(beta) + Math.sin(zr) * Math.sin(beta) * Math.cos((sp.az - mod.azimuth) * RAD);
+        month.push(mo - 1);
+        alt.push(sp.alt);
+        az.push(sp.az);
+        beam.push(cs.dni * Math.max(0, cosT) * h);
+        sky[mo - 1] += cs.dhi * skyTilt * h;
+        gnd[mo - 1] += ALBEDO * cs.ghi * gndTilt * h;
+        horBeam[mo - 1] += cs.dni * Math.sin(sp.alt * RAD) * h;
+        horDiff[mo - 1] += cs.dhi * h;
+        upMin[mo - 1] += stepMin;
       }
     }
+  }
+  const t: SunTable = {
+    stepMin, n: month.length, month: Uint8Array.from(month), alt: Float32Array.from(alt), az: Float32Array.from(az), beam: Float32Array.from(beam),
+    sky, gnd, horBeam, horDiff, days, upMin,
+  };
+  tableCache = { key, t };
+  return t;
+}
+
+/** 월별 보정 계수: 맑은 날 모델 → 실측 월평균(직달·산란 따로). 기상자료가 없으면 1 */
+export function weatherScales(t: SunTable, w: MonthlyWeather | null | undefined) {
+  const kb = new Float64Array(12).fill(1), kd = new Float64Array(12).fill(1), kg = new Float64Array(12).fill(1);
+  if (w) {
+    for (let m = 0; m < 12; m++) {
+      const ghi = w.ghi[m] * t.days[m] * 1000, dhi = Math.min(w.dhi[m], w.ghi[m]) * t.days[m] * 1000;
+      const mb = t.horBeam[m], md = t.horDiff[m];
+      if (mb > 0) kb[m] = (ghi - dhi) / mb;
+      if (md > 0) kd[m] = dhi / md;
+      if (mb + md > 0) kg[m] = ghi / (mb + md);
+    }
+  }
+  return { kb, kd, kg };
+}
+
+export function analyzeYear(
+  lat: number, lng: number, year: number, horizon: Horizon, mod: ModuleSetup, stepMin = 10, weather: MonthlyWeather | null = null,
+): AnnualResult {
+  const t = sunTable(lat, lng, year, mod, stepMin);
+  const { kb, kd, kg } = weatherScales(t, weather);
+  const beamFree = new Float64Array(12), beamShaded = new Float64Array(12), litMin = new Float64Array(12);
+  for (let i = 0; i < t.n; i++) {
+    const m = t.month[i];
+    beamFree[m] += t.beam[i];
+    if (t.alt[i] > horizonAt(horizon, t.az[i])) {
+      beamShaded[m] += t.beam[i];
+      litMin[m] += stepMin;
+    }
+  }
+  const months: MonthStat[] = [];
+  let tBF = 0, tBS = 0, tFree = 0, tShaded = 0, tGhi = 0;
+  for (let m = 0; m < 12; m++) {
+    const bf = beamFree[m] * kb[m], bs = beamShaded[m] * kb[m], sky = t.sky[m] * kd[m], gnd = t.gnd[m] * kg[m];
+    const free = bf + sky + gnd, shaded = bs + sky * horizon.svf + gnd;
+    const ghi = t.horBeam[m] * kb[m] + t.horDiff[m] * kd[m];
     months.push({
-      beamLoss: beamFree > 0 ? 1 - beamShaded / beamFree : 0,
+      beamLoss: bf > 0 ? 1 - bs / bf : 0,
       totalLoss: free > 0 ? 1 - shaded / free : 0,
-      litHours: litMin / 60 / days,
-      astroHours: upMin / 60 / days,
+      litHours: litMin[m] / 60 / t.days[m],
+      astroHours: t.upMin[m] / 60 / t.days[m],
       poa: shaded / 1000,
+      ghi: ghi / 1000,
     });
-    tBeamFree += beamFree; tBeamShaded += beamShaded; tFree += free; tShaded += shaded;
+    tBF += bf; tBS += bs; tFree += free; tShaded += shaded; tGhi += ghi;
   }
   return {
     months,
-    beamLoss: tBeamFree > 0 ? 1 - tBeamShaded / tBeamFree : 0,
+    beamLoss: tBF > 0 ? 1 - tBS / tBF : 0,
     totalLoss: tFree > 0 ? 1 - tShaded / tFree : 0,
     tiltGain: tGhi > 0 ? tFree / tGhi : 1,
     poaShaded: tShaded / 1000,
+    ghi: tGhi / 1000,
+    weather: !!weather,
+    specificYield: (tShaded / 1000) * PERFORMANCE_RATIO,
   };
 }
 
@@ -387,6 +480,11 @@ export function buildRemarks(o: {
       const az = b.reduce((s, x) => s + x.az, 0) / Math.max(1, b.length);
       out.push(`오후: 일몰 전 약 ${Math.round(day.set - day.lastLit)}분간 ${compass8(az)}쪽 ${treeOn ? "능선·수목" : "능선"}에 가려집니다.`);
     }
+  }
+  if (annual.weather) {
+    out.push(
+      `위성 기상자료 기준 연간 모듈면 일사량 ${Math.round(annual.poaShaded).toLocaleString()}kWh/㎡ — 예상 발전시간 일 ${(annual.specificYield / 365).toFixed(2)}시간 (1kW당 연 ${Math.round(annual.specificYield).toLocaleString()}kWh, 성능비 ${PERFORMANCE_RATIO * 100}%).`,
+    );
   }
   const net = annual.tiltGain * (1 - annual.totalLoss) - 1;
   out.push(

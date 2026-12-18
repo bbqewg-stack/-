@@ -6,7 +6,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import type * as ML from "maplibre-gl";
 import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { getElevation } from "@/lib/siteReview/elevation";
-import type { GeoGeometry, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+import type { GeoGeometry, MapOverlay, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { createSunRaysLayer, type SunRaysData } from "./sunRaysLayer";
 import type { Setback, SetbackBuilding } from "@/lib/siteReview/setback";
 
@@ -38,6 +38,8 @@ interface Props {
   focusPoint?: { lat: number; lng: number } | null;
   setback?: Setback | null;
   buildings?: SetbackBuilding[];
+  /** 경사도·음영 지도 이미지 (지형 위에 덮어 표시) */
+  overlays?: MapOverlay[];
 }
 
 const PITCH = 62;
@@ -58,7 +60,7 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [] },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [], overlays = [] },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -81,8 +83,9 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   focusRef.current = focusPoint;
   const sunDataRef = useRef(sunRays);
   sunDataRef.current = sunRays;
-  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings });
-  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings };
+  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays });
+  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays };
+  const overlayIds = useRef<string[]>([]);
 
   const fitBox = (box: Box, animate: boolean, maxZoom = 17.2) => {
     const map = mapRef.current;
@@ -125,6 +128,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
         };
       });
     (map.getSource("parcels") as ML.GeoJSONSource).setData({ type: "FeatureCollection", features });
+    syncOverlays();
     (map.getSource("neighbors") as ML.GeoJSONSource).setData({
       type: "FeatureCollection",
       features: showNeighbors
@@ -150,6 +154,34 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       });
       markersRef.current.push(new ml.Marker({ element: el, anchor: "bottom" }).setLngLat(at).addTo(map));
     }
+  };
+
+  // ── 경사도·음영 이미지 (필지 채움 아래, 지형에 덮음) ──
+  const syncOverlays = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const list = dataRef.current.overlays;
+    for (const id of overlayIds.current)
+      if (!list.some(o => o.id === id)) {
+        map.removeLayer(`ov-${id}`);
+        map.removeSource(`ov-${id}`);
+      }
+    for (const o of list) {
+      const [w, s, e, n] = o.bounds;
+      const coordinates: [[number, number], [number, number], [number, number], [number, number]] = [[w, n], [e, n], [e, s], [w, s]];
+      const src = map.getSource(`ov-${o.id}`) as ML.ImageSource | undefined;
+      if (src) src.updateImage({ url: o.url, coordinates });
+      else {
+        map.addSource(`ov-${o.id}`, { type: "image", url: o.url, coordinates });
+        map.addLayer(
+          { id: `ov-${o.id}`, type: "raster", source: `ov-${o.id}`, paint: { "raster-opacity": o.opacity, "raster-resampling": "nearest", "raster-fade-duration": 0 } },
+          "parcels-fill",
+        );
+      }
+      map.setPaintProperty(`ov-${o.id}`, "raster-opacity", o.opacity);
+    }
+    overlayIds.current = list.map(o => o.id);
+    map.setPaintProperty("parcels-fill", "fill-opacity", list.length ? 0.04 : ["case", ["==", ["get", "selected"], 1], 0.6, 0.42]);
   };
 
   // ── 초기화 ──
@@ -368,6 +400,11 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
     syncData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parcels, neighbors, showNeighbors, selectedId, setback, buildings]);
+
+  useEffect(() => {
+    syncOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlays]);
 
   useEffect(() => {
     const map = mapRef.current;

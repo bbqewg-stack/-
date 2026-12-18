@@ -16,11 +16,16 @@ import {
   moduleAzimuthLabel,
   sampleSurroundings,
   sunPosition,
+  PERFORMANCE_RATIO,
   type AnnualResult,
   type Horizon,
   type HorizonSamples,
   type HourlyRow,
+  type MonthlyWeather,
 } from "@/lib/siteReview/solar";
+import { computeShadeMap, LOSS_CLASSES, shadeImage, WINTER_CLASSES, type ShadeMap, type ShadeMetric } from "@/lib/siteReview/shadeMap";
+import type { ForestMask } from "@/lib/siteReview/forest";
+import type { MapOverlay, ReviewParcel } from "@/lib/siteReview/types";
 import type { SunRaysData } from "./sunRaysLayer";
 
 export interface SolarPoint {
@@ -39,6 +44,11 @@ interface Props {
   onClose: () => void;
   onRays: (d: SunRaysData | null) => void;
   capture3d: () => Promise<{ data: string; w: number; h: number } | null>;
+  /** 부지 음영 지도 대상 (조회 완료 필지) */
+  siteParcels: ReviewParcel[];
+  onOverlays: (o: MapOverlay[]) => void;
+  /** 주변 임야 위치 (수목 적용 범위) */
+  forest: ForestMask | null;
 }
 
 type DateKey = "winter" | "spring" | "summer" | "autumn" | "custom";
@@ -60,7 +70,7 @@ const SHADE = "#64748b";
 
 const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
 
-export default function SolarPanel({ point, picking, onTogglePick, onClose, onRays, capture3d }: Props) {
+export default function SolarPanel({ point, picking, onTogglePick, onClose, onRays, capture3d, siteParcels, onOverlays, forest }: Props) {
   const [year] = useState(() => new Date().getFullYear());
   const [dateKey, setDateKey] = useState<DateKey>("winter");
   const [custom, setCustom] = useState(() => {
@@ -93,6 +103,24 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
   const loading = !!point && sampled.key !== pointKey;
   const failed = !!point && sampled.key === pointKey && sampled.error;
 
+  // ── 위성 기상자료 (월평균 일사량) — 실패 시 맑은 날 기준으로 계산 ──
+  const wKey = point ? `${point.lat.toFixed(2)},${point.lng.toFixed(2)}` : "";
+  const [wx, setWx] = useState<{ key: string; w: MonthlyWeather | null }>({ key: "", w: null });
+  useEffect(() => {
+    if (!wKey) return;
+    let cancelled = false;
+    const [la, lo] = wKey.split(",");
+    fetch(`/api/site-review/irradiance?lat=${la}&lng=${lo}`)
+      .then(r => r.json())
+      .then(d => !cancelled && setWx({ key: wKey, w: d.ok ? { ghi: d.ghi, dhi: d.dhi, source: d.source, period: d.period } : null }))
+      .catch(() => !cancelled && setWx({ key: wKey, w: null }));
+    return () => {
+      cancelled = true;
+    };
+  }, [wKey]);
+  const weather = wx.key === wKey ? wx.w : null;
+  const weatherLoading = !!wKey && wx.key !== wKey;
+
   const ymd: [number, number, number] = useMemo(() => {
     if (dateKey === "custom") {
       const [y, m, d] = custom.split("-").map(Number);
@@ -104,14 +132,50 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
 
   const mod = useMemo(() => ({ tilt, azimuth }), [tilt, azimuth]);
   const horizonTerrain = useMemo(() => (samples ? buildHorizon(samples, 0) : null), [samples]);
-  const horizon = useMemo(() => (samples ? (treeOn ? buildHorizon(samples, treeH) : horizonTerrain) : null), [samples, treeOn, treeH, horizonTerrain]);
+  const horizon = useMemo(
+    () => (samples ? (treeOn ? buildHorizon(samples, treeH, forest) : horizonTerrain) : null),
+    [samples, treeOn, treeH, horizonTerrain, forest],
+  );
 
   const day = useMemo(() => (point && horizon ? analyzeDay(point.lat, point.lng, ymd, horizon) : null), [point, horizon, ymd]);
-  const annual = useMemo(() => (point && horizon ? analyzeYear(point.lat, point.lng, year, horizon, mod) : null), [point, horizon, year, mod]);
-  const annualTerrain = useMemo(
-    () => (treeOn && point && horizonTerrain ? analyzeYear(point.lat, point.lng, year, horizonTerrain, mod) : null),
-    [treeOn, point, horizonTerrain, year, mod],
+  const annual = useMemo(
+    () => (point && horizon ? analyzeYear(point.lat, point.lng, year, horizon, mod, 10, weather) : null),
+    [point, horizon, year, mod, weather],
   );
+  const annualTerrain = useMemo(
+    () => (treeOn && point && horizonTerrain ? analyzeYear(point.lat, point.lng, year, horizonTerrain, mod, 10, weather) : null),
+    [treeOn, point, horizonTerrain, year, mod, weather],
+  );
+
+  // ── 부지 음영 지도 (요청 시 계산, 조건이 바뀌면 다시 계산) ──
+  const [shadeOn, setShadeOn] = useState(false);
+  const [metric, setMetric] = useState<ShadeMetric>("loss");
+  const shadeKey =
+    shadeOn && !weatherLoading && siteParcels.length
+      ? `${siteParcels.map(p => p.id).join(",")}|${treeOn ? treeH : 0}|${tilt}|${azimuth}|${weather ? 1 : 0}|${forest ? `${forest.x0},${forest.y0},${forest.w},${forest.h},${forest.forestCount}` : "-"}`
+      : "";
+  const [shade, setShade] = useState<{ key: string; map: ShadeMap | null; error?: boolean }>({ key: "", map: null });
+  const [prog, setProg] = useState({ key: "", r: 0 });
+  useEffect(() => {
+    if (!shadeKey) return;
+    const ac = new AbortController();
+    const key = shadeKey;
+    computeShadeMap({ parcels: siteParcels, year, mod, treeH: treeOn ? treeH : 0, weather, forest, onProgress: r => setProg({ key, r }), signal: ac.signal })
+      .then(map => setShade({ key: shadeKey, map }))
+      .catch(e => {
+        if ((e as Error).name !== "AbortError") setShade({ key: shadeKey, map: null, error: true });
+      });
+    return () => ac.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shadeKey]);
+  const shadeMap = shade.key === shadeKey ? shade.map : null;
+  const shadeProgress = prog.key === shadeKey ? prog.r : 0;
+  const shadeBusy = !!shadeKey && shade.key !== shadeKey;
+  const shadeFailed = !!shadeKey && shade.key === shadeKey && !!shade.error;
+  useEffect(() => {
+    onOverlays(shadeMap ? shadeMap.layers.map((l, i) => ({ id: `shade-${i}`, url: shadeImage(l, metric), bounds: l.bounds, opacity: 0.72 })) : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shadeMap, metric]);
   const hourly = useMemo(
     () => (point && horizonTerrain ? hourlyRows(point.lat, point.lng, ymd, horizonTerrain, treeOn ? horizon : null, mod) : []),
     [point, ymd, horizonTerrain, horizon, treeOn, mod],
@@ -158,6 +222,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
         azimuthLabel: moduleAzimuthLabel(azimuth),
         treeOn,
         treeH,
+        treeBasis: forest ? `주변 임야 필지 ${forest.forestCount}곳 (조회 범위 밖은 임야 가정)` : "분석 지점 40m 밖 전체",
         annual: annual!,
         annualTerrain,
         day: day!,
@@ -165,6 +230,8 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
         remarks,
         mapImage,
         sunPathImage,
+        weather,
+        shade: shadeMap ? { stats: shadeMap.stats, cellM: shadeMap.cellM, cells: shadeMap.cells, metric } : null,
       });
     } catch (e) {
       console.error(e);
@@ -225,6 +292,9 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
             <span className={samples.precise ? "text-emerald-300" : "text-amber-300"}>
               {samples.precise ? "● 정밀 표고 (1:5,000 등고선)" : "● 30m 지형 (참고용)"}
             </span>
+            <span className={weather ? "text-emerald-300" : "text-slate-400"} title="월평균 일사량 자료">
+              {weatherLoading ? "○ 기상자료 확인 중" : weather ? `● 위성 기상자료 (${weather.period})` : "○ 맑은 날 기준 (기상자료 없음)"}
+            </span>
           </div>
         )}
       </div>
@@ -274,7 +344,7 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
             className={`h-8 pl-1 pr-3 rounded-full text-[13px] font-medium flex items-center gap-1.5 ring-1 transition ${
               treeOn ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-slate-600 ring-slate-200 hover:ring-slate-300"
             }`}
-            title="주변 산림의 나무 높이를 지형 위에 더해 음영을 계산합니다 (분석 지점 반경 40m 이내는 제외)"
+            title="주변 임야(지목 '임') 필지의 나무 높이를 지형 위에 더해 음영을 계산합니다. 주변 필지 조회 범위 밖은 임야로 가정합니다."
           >
             <span className={`w-6 h-6 rounded-full grid place-items-center ${treeOn ? "bg-white/20" : "bg-slate-100"}`}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l6 9h-3.5l4.5 7H13v4h-2v-4H5l4.5-7H6z" /></svg>
@@ -323,16 +393,16 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
             <div className="grid grid-cols-2 gap-2.5">
               <Kpi
                 label="연간 음영 손실"
-                sub="모듈면 일사량 기준"
+                sub={`직달 일사 ${pct(annual!.beamLoss)} 차단`}
                 value={pct(annual!.totalLoss)}
                 badge={lossGradeOf(annual!.totalLoss)}
                 note={annualTerrain ? `지형만 반영 시 ${pct(annualTerrain.totalLoss)}` : undefined}
               />
               <Kpi
-                label="직달 일사 손실"
-                sub="직사광 차단 비율"
-                value={pct(annual!.beamLoss)}
-                note={annualTerrain ? `지형만 반영 시 ${pct(annualTerrain.beamLoss)}` : undefined}
+                label="예상 발전시간"
+                sub={`1kW당 연 ${Math.round(annual!.specificYield).toLocaleString()}kWh · PR ${PERFORMANCE_RATIO * 100}%`}
+                value={`${(annual!.specificYield / 365).toFixed(2)}h/일`}
+                note={annual!.weather ? `모듈면 일사 ${Math.round(annual!.poaShaded).toLocaleString()}kWh/㎡·년` : "맑은 날 기준 — 실제보다 높게 나옴"}
               />
               <Kpi label={`${dayLabel} 일조시간`} sub={`가조시간 ${fmtDuration(astroMin)}`} value={fmtDuration(day!.litMinutes)} note={`연속 최장 ${fmtDuration(day!.longestRun)}`} />
               <Kpi
@@ -361,6 +431,31 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
                   </li>
                 ))}
               </ul>
+            </Section>
+
+            {/* 부지 음영 지도 */}
+            <Section
+              title="부지 음영 분포"
+              right={
+                shadeMap && (
+                  <div className="flex rounded-md ring-1 ring-slate-200 p-0.5">
+                    <Seg small active={metric === "loss"} onClick={() => setMetric("loss")}>연간 손실</Seg>
+                    <Seg small active={metric === "winter"} onClick={() => setMetric("winter")}>동지 일조</Seg>
+                  </div>
+                )
+              }
+            >
+              <ShadeSection
+                hasSite={siteParcels.length > 0}
+                on={shadeOn}
+                busy={shadeBusy}
+                failed={shadeFailed}
+                progress={shadeProgress}
+                map={shadeMap}
+                metric={metric}
+                onStart={() => setShadeOn(true)}
+                onStop={() => setShadeOn(false)}
+              />
             </Section>
 
             {/* 태양 궤적도 */}
@@ -392,8 +487,17 @@ export default function SolarPanel({ point, picking, onTogglePick, onClose, onRa
               <ul className="space-y-0.5 break-keep">
                 <li>· 태양 위치: NOAA 천문 알고리즘 (대기 굴절 보정)</li>
                 <li>· 지평선: 반경 3km 정밀 표고 + 10km 광역 지형, 지구 곡률 반영</li>
-                <li>· 일사량: 맑은 날 모델(직달·산란·지면반사), 10분 간격 연간 계산</li>
-                {treeOn && <li>· 수목: 분석 지점 40m 밖 지표에 {treeH}m 일괄 가산 (보수적 가정)</li>}
+                <li>
+                  · 일사량: {weather ? `${weather.source} 월평균(${weather.period}) 직달·산란 분리 반영` : "맑은 날 모델"}, 10분 간격 연간 계산 · 발전량은 성능비 {PERFORMANCE_RATIO * 100}% 가정
+                </li>
+                {treeOn && (
+                  <li>
+                    · 수목:{" "}
+                    {forest
+                      ? `주변 임야 필지 ${forest.forestCount}곳에 ${treeH}m 가산 (조회 범위 밖은 임야 가정, 대상 필지는 벌채 가정)`
+                      : `분석 지점 40m 밖 지표에 ${treeH}m 일괄 가산 (보수적 가정)`}
+                  </li>
+                )}
                 <li>
                   · <b className="text-slate-600">건물·구조물은 반영되지 않습니다.</b> 실제 발전량은 기상 조건에 따라 달라집니다.
                 </li>
@@ -686,6 +790,7 @@ function MonthlyTable({ months }: { months: AnnualResult["months"] }) {
           <th className="py-1.5 text-right font-medium">일조 / 가조 (h/일)</th>
           <th className="py-1.5 text-right font-medium">직달 손실</th>
           <th className="py-1.5 text-right font-medium">전체 손실</th>
+          <th className="py-1.5 text-right font-medium" title="모듈면 입사 일사량 (음영 반영)">일사량(kWh/㎡)</th>
         </tr>
       </thead>
       <tbody>
@@ -695,6 +800,7 @@ function MonthlyTable({ months }: { months: AnnualResult["months"] }) {
             <td className="py-1 text-right">{m.litHours.toFixed(1)} / {m.astroHours.toFixed(1)}</td>
             <td className="py-1 text-right">{pct(m.beamLoss)}</td>
             <td className="py-1 text-right font-semibold text-slate-800">{pct(m.totalLoss)}</td>
+            <td className="py-1 text-right text-slate-600">{m.poa.toFixed(0)}</td>
           </tr>
         ))}
       </tbody>
@@ -736,5 +842,84 @@ function HourlyTable({ rows }: { rows: HourlyRow[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function ShadeSection({
+  hasSite, on, busy, failed, progress, map, metric, onStart, onStop,
+}: {
+  hasSite: boolean; on: boolean; busy: boolean; failed: boolean; progress: number; map: ShadeMap | null; metric: ShadeMetric; onStart: () => void; onStop: () => void;
+}) {
+  if (!hasSite) return <p className="text-[12.5px] text-slate-400">필지를 조회하면 부지 전체의 음영 분포를 지도에 표시할 수 있습니다.</p>;
+  if (!on)
+    return (
+      <div className="rounded-md ring-1 ring-slate-200 px-3.5 py-3 flex items-center gap-3">
+        <p className="flex-1 text-[12.5px] leading-relaxed text-slate-500 break-keep">
+          대상 필지를 격자로 나눠 칸마다 주변 지형·수목을 따로 계산합니다. 부지 안에서 <b className="text-slate-700">그늘이 많이 지는 곳</b>을 색으로 확인하세요.
+        </p>
+        <button onClick={onStart} className="shrink-0 h-9 px-3.5 rounded-md text-white text-[13px] font-semibold hover:opacity-90" style={{ background: NAVY }}>
+          음영 지도 만들기
+        </button>
+      </div>
+    );
+  if (failed)
+    return (
+      <div className="text-[12.5px] text-amber-700">
+        음영 지도를 만들지 못했습니다. <button onClick={onStop} className="underline">닫기</button>
+      </div>
+    );
+  if (busy || !map)
+    return (
+      <div className="rounded-md ring-1 ring-slate-200 px-3.5 py-3">
+        <div className="text-[13px] font-semibold text-slate-700">부지 음영 계산 중… {Math.round(progress * 100)}%</div>
+        <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+          <div className="h-full bg-sky-500 transition-[width]" style={{ width: `${progress * 100}%` }} />
+        </div>
+      </div>
+    );
+  const st = map.stats;
+  const classes = metric === "loss" ? LOSS_CLASSES : WINTER_CLASSES;
+  const grades = [
+    { label: "양호 <3%", v: st.grade[0], color: "#15803d" },
+    { label: "보통 3~8%", v: st.grade[1], color: "#eab308" },
+    { label: "주의 ≥8%", v: st.grade[2], color: "#dc2626" },
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-3 rounded-md ring-1 ring-slate-200 divide-x divide-slate-200 text-center">
+        <Clock label="평균 손실" value={pct(st.mean)} strong />
+        <Clock label="손실 범위" value={`${pct(st.min, 1)}~${pct(st.max, 1)}`} />
+        <Clock label="동지 일조 (평균)" value={`${st.winterMean.toFixed(1)}h`} strong />
+      </div>
+      <div>
+        <div className="flex h-3 rounded overflow-hidden ring-1 ring-slate-200">
+          {grades.map(g => g.v > 0 && <div key={g.label} style={{ width: `${g.v * 100}%`, background: g.color }} title={`${g.label} ${pct(g.v, 0)}`} />)}
+        </div>
+        <div className="mt-1.5 flex justify-between text-[12px] text-slate-600 tabular-nums">
+          {grades.map(g => (
+            <span key={g.label} className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-sm" style={{ background: g.color }} />
+              {g.label} <b className="text-slate-900">{pct(g.v, 0)}</b>
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-slate-600">
+        <span className="font-semibold text-slate-500">{metric === "loss" ? "지도 색: 연간 손실" : "지도 색: 동지 일조시간"}</span>
+        {classes.map(c => (
+          <span key={c.label} className="flex items-center gap-1">
+            <span className="w-3 h-2.5 rounded-[2px]" style={{ background: c.color }} />
+            {c.label}
+          </span>
+        ))}
+      </div>
+      <div className="flex items-center justify-between text-[11.5px] text-slate-400">
+        <span>
+          약 {map.cellM.toFixed(0)}m 칸 · {map.cells.toLocaleString()}칸 계산 · 동지 일조 {st.winterMin.toFixed(1)}~{st.winterMax.toFixed(1)}h
+          {!map.precise && " · 30m 지형(참고)"}
+        </span>
+        <button onClick={onStop} className="text-slate-500 hover:text-slate-800 underline underline-offset-2">지도에서 끄기</button>
+      </div>
+    </div>
   );
 }

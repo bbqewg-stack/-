@@ -7,10 +7,12 @@ import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/S
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
+import { analyzeSlope, DEFAULT_SLOPE_LIMIT, overShare, SLOPE_LIMITS, slopeClasses, slopeImage, type SlopeAnalysis, type SlopeStats } from "@/lib/siteReview/slope";
+import { buildForestMask } from "@/lib/siteReview/forest";
 import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
-import { GROUP_COLORS, type GeoGeometry, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
+import { GROUP_COLORS, type GeoGeometry, type MapOverlay, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
 
 const CONCURRENCY = 4;
 const NEIGHBOR_RADII = [50, 100, 150, 200, 250, 300];
@@ -174,6 +176,38 @@ export default function SiteReviewPage() {
   // 가까운 주택 목록: 같은 주소의 여러 동은 하나로 (가장 가까운 거리)
   const nearestHouses = houses.filter((h, i) => houses.findIndex(x => x.address === h.address) === i).slice(0, 3);
 
+  // ── 경사도 (조회가 끝나면 자동 계산 → 결과표·상세에 표시, 지도 색상은 버튼으로) ──
+  const [slopeOn, setSlopeOn] = useState(false);
+  const [slopeLimit, setSlopeLimit] = useState(DEFAULT_SLOPE_LIMIT);
+  const slopeKey = running ? "" : parcels.filter(p => p.status === "done").map(p => p.id).join(",");
+  const [slopeData, setSlopeData] = useState<{ key: string; a: SlopeAnalysis | null; error?: boolean }>({ key: "", a: null });
+  useEffect(() => {
+    if (!slopeKey) return;
+    let cancelled = false;
+    analyzeSlope(parcels)
+      .then(a => !cancelled && setSlopeData({ key: slopeKey, a }))
+      .catch(() => !cancelled && setSlopeData({ key: slopeKey, a: null, error: true }));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slopeKey]);
+  const slope = slopeData.key === slopeKey ? slopeData.a : null;
+  const slopeLoading = !!slopeKey && slopeData.key !== slopeKey;
+  const slopeOverlays = useMemo<MapOverlay[]>(
+    () => (slopeOn && slope ? slope.layers.map((l, i) => ({ id: `slope-${i}`, url: slopeImage(l, slopeLimit), bounds: l.bounds, opacity: 0.68 })) : []),
+    [slopeOn, slope, slopeLimit],
+  );
+  // 부지 음영 지도(일조 분석)가 켜져 있으면 그것을 우선 표시
+  const [solarOverlays, setSolarOverlays] = useState<MapOverlay[]>([]);
+  const overlays = solarOverlays.length ? solarOverlays : slopeOverlays;
+  const siteParcels = useMemo(() => (running ? [] : parcels.filter(p => p.status === "done" && p.geometry)), [running, parcels]);
+  // 수목 적용 위치: 주변 필지 중 임야 (주변 필지를 다 불러온 뒤)
+  const forest = useMemo(
+    () => (neighborState === "done" ? buildForestMask(neighbors, siteParcels.map(p => p.geometry!)) : null),
+    [neighborState, neighbors, siteParcels],
+  );
+
   useEffect(() => {
     if (fitToken) (view3d ? map3dRef.current : mapRef.current)?.fitAll();
   }, [fitToken]);
@@ -307,9 +341,11 @@ export default function SiteReviewPage() {
     return `${head}_${stamp}`;
   };
 
-  // 지도에서 직접 찍은 지점이 없으면 선택(없으면 첫 번째) 필지를 분석 — 조회가 끝나면 자동 지정
+  // 지도에서 직접 찍은 지점이 없으면 선택 필지(없으면 면적이 가장 큰 필지)를 분석 — 조회가 끝나면 자동 지정
   const defaultSolarPoint = useMemo(() => {
-    const base = (selected?.status === "done" ? selected : null) ?? parcels.find(p => p.status === "done");
+    const done = parcels.filter(p => p.status === "done");
+    const largest = done.reduce<ReviewParcel | null>((a, p) => (!a || (p.landChar?.area ?? 0) > (a.landChar?.area ?? 0) ? p : a), null);
+    const base = (selected?.status === "done" ? selected : null) ?? largest;
     return base ? parcelPoint(base) : null;
   }, [selected, parcels]);
   const activeSolarPoint = solarPoint ?? defaultSolarPoint;
@@ -328,6 +364,7 @@ export default function SiteReviewPage() {
     setSolarOpen(false);
     setSolarPicking(false);
     setSunRays(null);
+    setSolarOverlays([]);
   };
 
   const pickSolarPoint = (lat: number, lng: number) => {
@@ -371,12 +408,15 @@ export default function SiteReviewPage() {
       기준년도: p.landChar?.year ?? "",
       지형: p.landChar?.terrainHeight ?? "",
       도로접면: p.landChar?.road ?? "",
+      "평균경사(°)": slope?.parcels[p.id] ? Math.round(slope.parcels[p.id].mean * 10) / 10 : "",
+      "급경사(상위5%,°)": slope?.parcels[p.id] ? Math.round(slope.parcels[p.id].p95 * 10) / 10 : "",
+      [`${slopeLimit}°초과 면적비(%)`]: slope?.parcels[p.id] ? Math.round(overShare(slope.parcels[p.id], slopeLimit) * 1000) / 10 : "",
       판정: p.status === "error" ? `조회오류(${p.error})` : p.verdict ?? "",
       주요규제: (p.findings ?? []).filter(f => f.level !== "info").map(f => f.label).join(", "),
       "지역·지구 전체": (p.landUses ?? []).map(u => `${u.name}(${u.relation})`).join(", "),
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
-    ws["!cols"] = [6, 8, 32, 22, 8, 10, 10, 22, 14, 8, 10, 14, 12, 40, 60].map(w => ({ wch: w }));
+    ws["!cols"] = [6, 8, 32, 22, 8, 10, 10, 22, 14, 8, 10, 14, 11, 14, 16, 12, 40, 60].map(w => ({ wch: w }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "부지검토");
     XLSX.writeFile(wb, `부지검토_${fileStamp()}.xlsx`);
@@ -552,6 +592,7 @@ export default function SiteReviewPage() {
               measureMode={measureMode}
               setback={setback}
               buildings={buildings}
+              overlays={overlays}
             />
             {view3d && (
               <div className="absolute inset-0 z-[450]">
@@ -569,6 +610,7 @@ export default function SiteReviewPage() {
                   focusPoint={solarOpen ? activeSolarPoint : null}
                   setback={setback}
                   buildings={buildings}
+                  overlays={overlays}
                 />
               </div>
             )}
@@ -665,6 +707,43 @@ export default function SiteReviewPage() {
                   ))}
                 </select>
               </div>
+              <div
+                className={`h-8 flex items-center rounded-md shadow-lg ring-1 text-[12px] font-medium overflow-hidden ${
+                  slopeOn ? "bg-emerald-700 text-white ring-emerald-700" : "bg-white/95 text-slate-700 ring-black/5"
+                }`}
+                title="대상 필지의 경사도를 정밀 지형(약 4m 격자)으로 계산해 색으로 표시합니다 — 산지전용 평균경사도 기준은 지자체 조례에 따라 선택"
+              >
+                <button
+                  onClick={() => setSlopeOn(v => !v)}
+                  disabled={!stats.done}
+                  className={`h-full pl-2.5 pr-2 flex items-center disabled:opacity-40 ${slopeOn ? "hover:bg-emerald-800" : "hover:bg-slate-50"}`}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                    <path d="M3 20h18L3 6z" />
+                    <path d="M8 20a5 5 0 00-2.2-4.1" />
+                  </svg>
+                  경사도
+                  {slopeLoading && <span className="ml-1.5 opacity-60">계산 중</span>}
+                </button>
+                <select
+                  value={slopeLimit}
+                  onChange={e => {
+                    setSlopeLimit(Number(e.target.value));
+                    setSlopeOn(true);
+                  }}
+                  disabled={!stats.done}
+                  title="평균경사도 허가 기준 (지자체 조례)"
+                  className={`h-full pr-1.5 pl-1 font-semibold tabular-nums outline-none cursor-pointer border-l ${
+                    slopeOn ? "bg-emerald-700 border-emerald-600 text-white" : "bg-transparent border-slate-200 text-slate-800"
+                  }`}
+                >
+                  {SLOPE_LIMITS.map(d => (
+                    <option key={d} value={d} className="text-slate-800 bg-white">
+                      기준 {d}°
+                    </option>
+                  ))}
+                </select>
+              </div>
               <span className="w-px bg-white/40 mx-1" />
               {view3d ? (
                 <div className="h-8 flex items-center rounded-md bg-white/95 shadow ring-1 ring-black/10 px-1 text-[12px]">
@@ -707,6 +786,9 @@ export default function SiteReviewPage() {
                 <span className="w-3.5 h-2.5 rounded-[2px] border border-white bg-slate-500" />
                 주변 필지
               </div>
+              {slopeOn && !solarOverlays.length && (
+                <SlopeLegend analysis={slope} loading={slopeLoading} error={!!slopeData.error && slopeData.key === slopeKey} limit={slopeLimit} />
+              )}
               {setback && (
                 <>
                   <div className="border-t border-slate-200 my-1.5" />
@@ -765,6 +847,9 @@ export default function SiteReviewPage() {
                 onClose={closeSolar}
                 onRays={setSunRays}
                 capture3d={() => map3dRef.current?.capture(SOLAR_PANEL_W + 70) ?? Promise.resolve(null)}
+                siteParcels={siteParcels}
+                onOverlays={setSolarOverlays}
+                forest={forest}
               />
             )}
             {solarOpen && solarPicking && (
@@ -774,7 +859,7 @@ export default function SiteReviewPage() {
             )}
 
             {!solarOpen && selected && selected.status === "done" && (
-              <DetailCard parcel={selected} onClose={() => setSelectedId(null)} />
+              <DetailCard parcel={selected} slope={slope?.parcels[selected.id] ?? null} slopeLimit={slopeLimit} onClose={() => setSelectedId(null)} />
             )}
 
             {!hasResult && (
@@ -849,6 +934,7 @@ export default function SiteReviewPage() {
                     <th>용도지역</th>
                     <th className="text-right!">공시지가(원/㎡)</th>
                     <th>지형</th>
+                    <th className="text-right!" title={`평균 경사 · 괄호는 기준 ${slopeLimit}° 초과 면적 비율`}>평균 경사</th>
                     <th>도로접면</th>
                     <th>주요 규제</th>
                     <th className="w-24">판정</th>
@@ -857,7 +943,7 @@ export default function SiteReviewPage() {
                 <tbody>
                   {filtered.length === 0 && (
                     <tr>
-                      <td colSpan={11} className="py-12 text-center text-slate-400">
+                      <td colSpan={12} className="py-12 text-center text-slate-400">
                         {hasResult ? "해당 조건의 필지가 없습니다" : "조회 결과가 여기에 표시됩니다"}
                       </td>
                     </tr>
@@ -890,6 +976,9 @@ export default function SiteReviewPage() {
                         <td>{ch ? [ch.zone1, ch.zone2].filter(z => z && z !== "지정되지않음").join(" · ") : "–"}</td>
                         <td className="text-right tabular-nums">{ch?.price ? fmt(ch.price) : "–"}</td>
                         <td>{ch?.terrainHeight || "–"}</td>
+                        <td className="text-right tabular-nums">
+                          <SlopeCell s={slope?.parcels[p.id]} limit={slopeLimit} loading={slopeLoading && p.status === "done"} />
+                        </td>
                         <td className="text-slate-500">{ch?.road || "–"}</td>
                         <td className="max-w-[320px]">
                           <div className="flex gap-1 overflow-hidden">
@@ -998,7 +1087,7 @@ function MapButton({ children, onClick, active, disabled }: { children: React.Re
   );
 }
 
-function DetailCard({ parcel: p, onClose }: { parcel: ReviewParcel; onClose: () => void }) {
+function DetailCard({ parcel: p, slope, slopeLimit, onClose }: { parcel: ReviewParcel; slope: SlopeStats | null; slopeLimit: number; onClose: () => void }) {
   const ch = p.landChar;
   const rows: [string, string][] = ch
     ? [
@@ -1011,6 +1100,11 @@ function DetailCard({ parcel: p, onClose }: { parcel: ReviewParcel; onClose: () 
         ["도로접면", ch.road || "–"],
       ]
     : [];
+  if (slope)
+    rows.push(
+      ["평균 경사", `${slope.mean.toFixed(1)}° — 기준 ${slopeLimit}° ${slope.mean <= slopeLimit ? "이하" : "초과"}`],
+      ["경사 분포", `상위 5% ${slope.p95.toFixed(1)}° · ${slopeLimit}° 초과 면적 ${(overShare(slope, slopeLimit) * 100).toFixed(0)}%`],
+    );
   return (
     <div className="absolute top-4 right-4 bottom-20 z-[600] w-[340px] flex flex-col rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
@@ -1076,5 +1170,58 @@ function DetailCard({ parcel: p, onClose }: { parcel: ReviewParcel; onClose: () 
         </a>
       )}
     </div>
+  );
+}
+
+function SlopeCell({ s, limit, loading }: { s?: SlopeStats; limit: number; loading: boolean }) {
+  if (!s) return <span className="text-slate-300">{loading ? "계산 중" : "–"}</span>;
+  const over = s.mean > limit;
+  const share = overShare(s, limit);
+  return (
+    <span
+      title={`평균 ${s.mean.toFixed(1)}° · 상위 5% ${s.p95.toFixed(1)}° · 최대 ${s.max.toFixed(1)}°\n기준 ${limit}° 초과 면적 ${(share * 100).toFixed(1)}%`}
+      className={over ? "font-semibold text-rose-600" : "text-slate-800"}
+    >
+      {s.mean.toFixed(1)}°
+      <span className={`ml-1 text-[11px] font-normal ${share > 0 ? "text-amber-600" : "text-slate-400"}`}>({(share * 100).toFixed(0)}%)</span>
+    </span>
+  );
+}
+
+function SlopeLegend({ analysis, loading, error, limit }: { analysis: SlopeAnalysis | null; loading: boolean; error: boolean; limit: number }) {
+  const site = analysis?.site;
+  const ok = site ? site.mean <= limit : false;
+  return (
+    <>
+      <div className="border-t border-slate-200 my-1.5" />
+      <div className="font-semibold text-slate-800 text-[11px]">경사도 · 기준 {limit}°</div>
+      {slopeClasses(limit).map(c => (
+        <div key={c.from} className="flex items-center gap-2">
+          <span className="w-3.5 h-2.5 rounded-[2px]" style={{ background: c.color }} />
+          <span className="tabular-nums">{c.to === null ? `${c.from}° 초과` : `${Math.max(0, c.from)}~${c.to}°`}</span>
+          {c.over && c.from === limit && <span className="text-rose-600">기준 초과</span>}
+        </div>
+      ))}
+      {loading && <div className="text-slate-400">경사 계산 중…</div>}
+      {error && <div className="text-amber-700">지형 자료를 불러오지 못했습니다</div>}
+      {site && (
+        <div className={`mt-1 rounded px-2 py-1.5 ring-1 max-w-[220px] ${ok ? "bg-emerald-50 ring-emerald-100" : "bg-rose-50 ring-rose-100"}`}>
+          <div className="flex justify-between gap-3">
+            <span>부지 전체 평균</span>
+            <b className={`tabular-nums ${ok ? "text-emerald-700" : "text-rose-700"}`}>
+              {site.mean.toFixed(1)}° {ok ? "✓ 기준 이하" : "▲ 기준 초과"}
+            </b>
+          </div>
+          <div className="flex justify-between gap-3 text-[10.5px] text-slate-500">
+            <span>{limit}° 초과 면적</span>
+            <span className="tabular-nums">{(overShare(site, limit) * 100).toFixed(1)}%</span>
+          </div>
+        </div>
+      )}
+      <div className="max-w-[220px] text-[10.5px] leading-snug text-slate-400">
+        {analysis && !analysis.precise ? "30m 지형 기준 (참고용) · " : "1:5,000 등고선 정밀 지형 · "}
+        공식 평균경사도는 측량 성과로 확인
+      </div>
+    </>
   );
 }
