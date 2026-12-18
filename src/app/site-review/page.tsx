@@ -18,7 +18,7 @@ import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_
 import { analyzeSlope, DEFAULT_SLOPE_LIMIT, overShare, SLOPE_LIMITS, slopeClasses, slopeImage, type SlopeAnalysis, type SlopeStats } from "@/lib/siteReview/slope";
 import { buildForestMask } from "@/lib/siteReview/forest";
 import { LOSS_CLASSES, shadeAt, WINTER_CLASSES, type ShadeMap, type ShadeMetric } from "@/lib/siteReview/shadeMap";
-import { parseParcelText, SAMPLE_INPUT } from "@/lib/siteReview/parseParcels";
+import { parseParcelText } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
 import { GROUP_COLORS, type GeoGeometry, type MapOverlay, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
@@ -93,16 +93,22 @@ export default function SiteReviewPage() {
   // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
   const [fitToken, setFitToken] = useState(0);
 
-  // 마지막 입력을 브라우저에 보관 → 새로고침·화면 이동 후에도 다시 적지 않게
+  // 입력은 이 창(탭)에서만 보관: 새로고침·메뉴 이동 후에는 남고, 창을 닫으면 지워짐
   useEffect(() => {
     const t = setTimeout(() => {
-      const saved = localStorage.getItem(LAST_INPUT_KEY);
-      if (saved) setInput(v => v || saved);
+      try {
+        localStorage.removeItem(LAST_INPUT_KEY); // 예전 버전이 남긴 영구 보관분 정리
+        const saved = sessionStorage.getItem(LAST_INPUT_KEY);
+        if (saved) setInput(v => v || saved);
+      } catch {}
     }, 0);
     return () => clearTimeout(t);
   }, []);
   useEffect(() => {
-    if (input) localStorage.setItem(LAST_INPUT_KEY, input);
+    try {
+      if (input) sessionStorage.setItem(LAST_INPUT_KEY, input);
+      else sessionStorage.removeItem(LAST_INPUT_KEY);
+    } catch {}
   }, [input]);
 
   const preview = useMemo(() => parseParcelText(input), [input]);
@@ -628,12 +634,16 @@ export default function SiteReviewPage() {
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 spellCheck={false}
-                placeholder={"예)\n대구 동구 도학동 323, 321, 322-1\n동구 용수동 108. 109-3. 산12"}
+                placeholder="주소 입력 (시·군·구 읍·면·동 지번)"
                 className="w-full h-44 resize-none rounded-md border border-slate-300 bg-slate-50/60 px-3 py-2.5 text-[13px] leading-6 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
               />
               <div className="flex items-center justify-between mt-2">
-                <button onClick={() => setInput(SAMPLE_INPUT)} className="text-[12px] text-slate-500 hover:text-sky-700 underline-offset-2 hover:underline">
-                  예시 입력
+                <button
+                  onClick={() => setInput("")}
+                  disabled={!input}
+                  className="text-[12px] text-slate-500 hover:text-sky-700 underline-offset-2 hover:underline disabled:invisible"
+                >
+                  입력 지우기
                 </button>
                 <span className="text-[12px] text-slate-500 tabular-nums">
                   인식 <b className="text-slate-800">{previewCount}</b>필지 · {preview.length}개 묶음
