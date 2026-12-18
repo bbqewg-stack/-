@@ -6,6 +6,7 @@ import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/componen
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
+import RecentSearches, { useRecentSearches } from "@/components/siteReview/RecentSearches";
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
 import SheetExport from "@/components/siteReview/SheetExport";
 import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
@@ -92,6 +93,10 @@ export default function SiteReviewPage() {
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
   // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
   const [fitToken, setFitToken] = useState(0);
+
+  // 최근 검색 (내 계정 최근 5건, 서버 보관)
+  const recent = useRecentSearches();
+  const recordRecent = recent.record;
 
   // 입력은 이 창(탭)에서만 보관: 새로고침·메뉴 이동 후에는 남고, 창을 닫으면 지워짐
   useEffect(() => {
@@ -389,8 +394,18 @@ export default function SiteReviewPage() {
     setFitToken(t => t + 1);
     const done = [...results.values()].filter(p => p.status === "done");
     loadNeighbors(done, runId);
+    if (done.length) {
+      const first = list.find(p => results.get(p.id)?.status === "done") ?? done[0];
+      recordRecent({
+        input_text: text.trim(),
+        regions: Object.fromEntries(parsed.map(g => [g.region, regionMap?.[g.region] ?? resolvedRegion(g.region)])),
+        label: `${first.region.split(" ").slice(-1)[0]} ${first.jibun}${list.length > 1 ? ` 외 ${list.length - 1}필지` : ""}`.trim(),
+        parcels: done.length,
+        area: done.reduce((a, p) => a + (p.landChar?.area ?? 0), 0),
+      });
+    }
     return done;
-  }, [input, loadNeighbors, resolvedRegion]);
+  }, [input, loadNeighbors, resolvedRegion, recordRecent]);
 
   const selectParcel = (id: string | null) => {
     setSelectedId(id);
@@ -649,6 +664,24 @@ export default function SiteReviewPage() {
                   인식 <b className="text-slate-800">{previewCount}</b>필지 · {preview.length}개 묶음
                 </span>
               </div>
+
+              {!input.trim() && (
+                <RecentSearches
+                  items={recent.items}
+                  disabled={running}
+                  onRemove={recent.remove}
+                  onPick={it => {
+                    setInput(it.input_text);
+                    if (Object.keys(it.regions).length) {
+                      setResolutions(prev => ({
+                        ...prev,
+                        ...Object.fromEntries(Object.entries(it.regions).map(([raw, v]) => [raw, { status: "ok", candidates: [v], chosen: v } as Resolution])),
+                      }));
+                    }
+                    run(it.input_text, it.regions);
+                  }}
+                />
+              )}
 
               {preview.length > 0 && input !== lastRunInput && (
                 <div className="mt-3 rounded-md border border-slate-200 divide-y divide-slate-100">
