@@ -20,6 +20,7 @@ import { featureCollection, feature } from "@turf/helpers";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 import { geometriesBox, gridBounds, lngLatToPx, loadDemGrid, polygonMask, rgbaToDataUrl, type DemGrid } from "./demGrid";
 import type { GeoGeometry, MapOverlay, ReviewParcel } from "./types";
+import { toTm, zoneForLon } from "./tm";
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -149,14 +150,30 @@ export interface LayoutResult {
   warnings: string[];
 }
 
-// ── 지역 평면 좌표 (부지 중심 기준 m, x=동 y=북) ──
+// ── 지역 평면 좌표 (부지 중심 기준 m) ──
+// 축은 TM 도면 좌표(도북)에 맞춘다: 도면에서 줄이 수평으로 나오도록.
+// 진북과의 차이(자오선 수렴각)는 원점에서 1° 떨어진 곳에서 약 0.5° — 발전량 영향 없음.
 function localFrame(lng0: number, lat0: number) {
   const p = lat0 * RAD;
   const KY = 111132.954 - 559.822 * Math.cos(2 * p) + 1.175 * Math.cos(4 * p);
   const KX = 111412.84 * Math.cos(p) - 93.5 * Math.cos(3 * p) + 0.118 * Math.cos(5 * p);
+  const zone = zoneForLon(lng0);
+  const [ax, ay] = toTm(lng0, lat0, zone);
+  const [bx, by] = toTm(lng0, lat0 + 100 / KY, zone);
+  const alpha = Math.atan2(bx - ax, by - ay); // 진북이 도면에서 기울어진 각
+  const ca = Math.cos(alpha), sa = Math.sin(alpha);
+  /** 진북 기준 (x,y) → 도북 기준 (u,v) */
+  const xyToUv = (x: number, y: number): [number, number] => [x * ca + y * sa, -x * sa + y * ca];
+  const uvToXy = (u: number, v: number): [number, number] => [u * ca - v * sa, u * sa + v * ca];
   return {
-    to: (lng: number, lat: number): [number, number] => [(lng - lng0) * KX, (lat - lat0) * KY],
-    from: (x: number, y: number): [number, number] => [lng0 + x / KX, lat0 + y / KY],
+    convergence: alpha * DEG,
+    xyToUv,
+    uvToXy,
+    to: (lng: number, lat: number): [number, number] => xyToUv((lng - lng0) * KX, (lat - lat0) * KY),
+    from: (u: number, v: number): [number, number] => {
+      const [x, y] = uvToXy(u, v);
+      return [lng0 + x / KX, lat0 + y / KY];
+    },
   };
 }
 
@@ -325,9 +342,9 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
     }
   }
   const mode: TerrainMode = terrain ? o.terrain : "flat";
-  const betaAt = (x: number, y: number) => {
+  const betaAt = (u: number, v: number) => {
     if (!terrain) return NaN;
-    const i = terrain.index(x, y);
+    const i = terrain.index(...frame.uvToXy(u, v));
     return i < 0 ? NaN : terrain.beta[i];
   };
   const blocked = (x: number, y: number) => {
@@ -378,7 +395,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
         const z = terrain.grid.data[i];
         const b = terrain.beta[i];
         if (!Number.isFinite(z) || b >= o.reverseLimit) continue; // 제외 구역은 정지하지 않음
-        const [x, y] = terrain.center(i);
+        const [x, y] = frame.xyToUv(...terrain.center(i));
         pts.push({ x, y, z });
       }
       const pl = fitPlane(pts);

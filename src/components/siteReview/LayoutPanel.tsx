@@ -11,7 +11,8 @@ import {
   type LayoutResult,
   type TerrainMode,
 } from "@/lib/siteReview/autoLayout";
-import type { ReviewParcel } from "@/lib/siteReview/types";
+import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
+import SheetExport from "./SheetExport";
 
 export const LAYOUT_PANEL_W = 400;
 const NAVY = "#0b1b33";
@@ -34,10 +35,14 @@ interface Props {
   /** 저장된 부지를 불러와 자동으로 배치 중 */
   autoRunning?: boolean;
   onClose: () => void;
-  onExportDxf: () => void;
+  /** 도면 출력용 */
+  neighbors: NeighborParcel[];
+  defaultStation: string;
+  location: string;
 }
 
-export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, onExportDxf }: Props) {
+export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, neighbors, defaultStation, location }: Props) {
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const busy = running || !!autoRunning;
   const [error, setError] = useState("");
@@ -61,6 +66,17 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
   };
 
   return (
+    <>
+    {sheetOpen && result && (
+      <SheetExport
+        parcels={parcels}
+        neighbors={neighbors}
+        layout={result}
+        defaultStation={defaultStation}
+        location={location}
+        onClose={() => setSheetOpen(false)}
+      />
+    )}
     <div
       className="absolute top-3 bottom-3 right-[54px] z-[600] flex flex-col rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden text-slate-700"
       style={{ width: LAYOUT_PANEL_W }}
@@ -73,12 +89,12 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           </div>
           <div className="flex items-center gap-1.5">
             <button
-              onClick={onExportDxf}
-              disabled={!result?.blocks.length}
+              onClick={() => setSheetOpen(true)}
+              disabled={!result?.blocks.length || (!!result && JSON.stringify(result.options) !== JSON.stringify(o))}
               className="h-8 px-3 rounded-md bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 disabled:text-slate-400 text-white text-[12.5px] font-semibold"
-              title="필지·안쪽선·블록·모듈을 TM 좌표 DXF로 저장합니다"
+              title="회사 도각에 맞춘 모듈 배치도 (PDF A3 · CAD DXF) — 조건을 바꿨다면 다시 배치한 뒤 출력"
             >
-              CAD(DXF)
+              도면 출력
             </button>
             <button onClick={onClose} className="w-8 h-8 -mr-1.5 rounded hover:bg-white/10 grid place-items-center text-slate-300" aria-label="닫기">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -236,6 +252,7 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
         )}
       </div>
     </div>
+    </>
   );
 }
 

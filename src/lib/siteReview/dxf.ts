@@ -30,7 +30,7 @@ const LAYERS = [
 const VERDICT_LAYER = { 가능: "PARCEL_OK", 검토필요: "PARCEL_REVIEW", 불가: "PARCEL_BLOCK" } as const;
 
 /** 비ASCII 문자를 DXF 유니코드 이스케이프로 변환 */
-function dxfText(s: string): string {
+export function dxfText(s: string): string {
   let out = "";
   for (const ch of s) {
     const cp = ch.codePointAt(0)!;
@@ -66,7 +66,7 @@ function ringArea(r: Ring) {
 type Box = { minx: number; miny: number; maxx: number; maxy: number };
 
 /** Sutherland–Hodgman: 다각형을 사각형 범위로 자름 */
-function clipRing(r: Ring, b: Box): Ring {
+export function clipRing(r: Ring, b: Box): Ring {
   const edges: [(p: [number, number]) => boolean, (a: [number, number], c: [number, number]) => [number, number]][] = [
     [p => p[0] >= b.minx, (a, c) => [b.minx, a[1] + ((c[1] - a[1]) * (b.minx - a[0])) / (c[0] - a[0])]],
     [p => p[0] <= b.maxx, (a, c) => [b.maxx, a[1] + ((c[1] - a[1]) * (b.maxx - a[0])) / (c[0] - a[0])]],
@@ -101,7 +101,7 @@ function ringBox(r: Ring): Box {
 
 const overlaps = (a: Box, b: Box) => a.minx <= b.maxx && a.maxx >= b.minx && a.miny <= b.maxy && a.maxy >= b.miny;
 
-class DxfWriter {
+export class DxfWriter {
   private out: string[] = [];
   g(code: number, value: string | number) {
     this.out.push(String(code), typeof value === "number" ? fmtNum(value) : value);

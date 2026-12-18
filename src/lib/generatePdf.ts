@@ -1,5 +1,7 @@
 "use client";
 
+import { calcInverters } from "./inverters";
+
 export interface ZoneInfo {
   label: string;
   color: string;
@@ -52,39 +54,6 @@ function northArrowSvg(): string {
  * score = excess*3 + n60*30 + n50*20 - n125*50
  * → 125kW 대수가 많을수록 score 감소(유리), excess도 최소화
  */
-function calcInverters(totalKw: number): string {
-  if (totalKw <= 0) return "-";
-
-  let best: { n125: number; n60: number; n50: number } | null = null;
-  let bestScore = Infinity;
-
-  const max125 = Math.ceil(totalKw / 125) + 2;
-  for (let n125 = 0; n125 <= max125; n125++) {
-    const rem1 = totalKw - n125 * 125;
-    const max60 = Math.ceil(Math.max(0, rem1) / 60) + 2;
-    for (let n60 = 0; n60 <= max60; n60++) {
-      const rem2 = rem1 - n60 * 60;
-      const n50 = rem2 > 0 ? Math.ceil(rem2 / 50) : 0;
-      const total = n125 * 125 + n60 * 60 + n50 * 50;
-      const excess = total - totalKw;
-      if (excess < 0) continue;
-      // 125kW 많을수록 유리(-50/대), 초과량 최소화, 60/50은 패널티
-      const score = excess * 3 + n60 * 30 + n50 * 20 - n125 * 50;
-      if (score < bestScore) {
-        bestScore = score;
-        best = { n125, n60, n50 };
-      }
-    }
-  }
-
-  if (!best) return "-";
-  const parts: string[] = [];
-  if (best.n125 > 0) parts.push(`125kW = ${best.n125}대`);
-  if (best.n60 > 0) parts.push(`60kW = ${best.n60}대`);
-  if (best.n50 > 0) parts.push(`50kW = ${best.n50}대`);
-  return parts.join(" / ") || "-";
-}
-
 export interface TextOverlayItem {
   id: string;
   lines: string[];

@@ -7,6 +7,7 @@ import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/S
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
+import { defaultStationName } from "@/lib/siteReview/sheet";
 import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
@@ -473,6 +474,13 @@ export default function SiteReviewPage() {
     const dong = g.region.split(" ").slice(-1)[0];
     return `${dong} ${g.items[0]?.jibun ?? ""}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}`.trim();
   }, [groups, parcels.length]);
+
+  // 도면 표기용 위치: "경상남도 거창군 웅양면 신촌리 197 외 2필지"
+  const sheetLocation = useMemo(() => {
+    const done = parcels.filter(p => p.status === "done");
+    if (!done.length) return "";
+    return `${done[0].region} ${done[0].jibun}${done.length > 1 ? ` 외 ${done.length - 1}필지` : ""}`.trim();
+  }, [parcels]);
 
   const loadSaved = async (item: SavedReview) => {
     const o = item.options ?? ({} as SavedReview["options"]);
@@ -1015,7 +1023,9 @@ export default function SiteReviewPage() {
                 onOptions={setLayoutOptions}
                 autoRunning={layoutAutoRunning}
                 onClose={toggleLayout}
-                onExportDxf={exportDxf}
+                neighbors={neighbors}
+                defaultStation={defaultStationName(groups[0]?.region ?? "")}
+                location={sheetLocation}
               />
             )}
 
