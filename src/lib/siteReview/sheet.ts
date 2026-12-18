@@ -12,6 +12,8 @@ import type { GeoGeometry, NeighborParcel, ReviewParcel } from "./types";
 export type Pt = [number, number];
 
 export type Prim =
+  /** 모듈 1장 (용지 좌표 네 모서리 SW·SE·NE·NW) — DXF에서는 블록 1개(INSERT) */
+  | { k: "module"; pts: Pt[]; layer: string }
   | { k: "line"; pts: Pt[]; closed?: boolean; w: number; color: string; dash?: number[]; layer: string; aci?: number }
   | { k: "fill"; rings: Pt[][]; tris?: number[][]; color: string; layer: string; aci?: number }
   | {
@@ -43,6 +45,8 @@ export interface Sheet {
   ox: number;
   oy: number;
   stationName: string;
+  /** 모듈 1장 평면 크기(m) · CAD 블록 이름 */
+  module: { w: number; d: number; name: string };
 }
 
 export interface SheetInput {
@@ -147,8 +151,7 @@ export function buildSheet(input: SheetInput): Sheet {
   for (const b of layout.blocks) {
     for (const m of layoutModules(b, o)) {
       const pts = m.map(c => P(tm(c)));
-      prims.push({ k: "fill", rings: [pts], color: BLUE, layer: "PV_MODULE_FILL" });
-      line(pts, 0.05, "#c7d2fe", "PV_MODULE", true);
+      prims.push({ k: "module", pts, layer: "PV_MODULE" });
     }
   }
 
@@ -401,7 +404,13 @@ export function buildSheet(input: SheetInput): Sheet {
   section("범  례");
   y -= 3;
   const legend: [string, (lx: number, ly: number) => void][] = [
-    ["태양광 모듈", (lx, ly) => rect(lx, ly - 2, lx + 14, ly + 2, BLUE, "SHEET_LEGEND")],
+    [
+      "태양광 모듈",
+      (lx, ly) => {
+        rect(lx, ly - 2, lx + 14, ly + 2, BLUE, "SHEET_LEGEND");
+        line([[lx, ly - 2], [lx + 14, ly - 2], [lx + 14, ly + 2], [lx, ly + 2]], 0.15, BLUE, "SHEET_LEGEND", true);
+      },
+    ],
     [`배치 한계선 (경계 안쪽 ${o.inset}m)`, (lx, ly) => line([[lx, ly], [lx + 14, ly]], 0.3, "#dc2626", "SHEET_LEGEND", false, [3, 1.5])],
     ["대상 필지 경계", (lx, ly) => line([[lx, ly], [lx + 14, ly]], 0.5, INK, "SHEET_LEGEND")],
     ["주변 필지", (lx, ly) => line([[lx, ly], [lx + 14, ly]], 0.13, "#9ca3af", "SHEET_LEGEND")],
@@ -434,7 +443,21 @@ export function buildSheet(input: SheetInput): Sheet {
   cell(328.7, 355.8, 19.5, 25.7, dateStr, 3);
   cell(355.8, 462.0, 19.5, 25.7, "최초 작성 (자동 배치)", 3.2);
 
-  return { w: W, h: H, prims, scale, zone, ox, oy, stationName: input.stationName };
+  return {
+    w: W,
+    h: H,
+    prims,
+    scale,
+    zone,
+    ox,
+    oy,
+    stationName: input.stationName,
+    module: {
+      w: o.module.width / 1000,
+      d: (o.module.length / 1000) * Math.cos((o.tilt * Math.PI) / 180),
+      name: `PV_${o.module.watt}W`,
+    },
+  };
 }
 
 interface TitleBlockJson {

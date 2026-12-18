@@ -26,6 +26,7 @@ export default function SheetExport({ parcels, neighbors, layout, defaultStation
   const [applied, setApplied] = useState(defaultStation);
   const [preview, setPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState<"" | "pdf" | "dxf">("");
+  const [fillModules, setFillModules] = useState(false);
 
   const sheet = useMemo(
     () => buildSheet({ parcels, neighbors, layout, stationName: applied.trim() || defaultStation, location }),
@@ -63,7 +64,7 @@ export default function SheetExport({ parcels, neighbors, layout, defaultStation
   const saveDxf = () => {
     setSaving("dxf");
     try {
-      const url = URL.createObjectURL(new Blob([buildSheetDxf(sheet)], { type: "application/dxf" }));
+      const url = URL.createObjectURL(new Blob([buildSheetDxf(sheet, { fillModules })], { type: "application/dxf" }));
       const a = document.createElement("a");
       a.href = url;
       a.download = `${fileBase}.dxf`;
@@ -102,6 +103,13 @@ export default function SheetExport({ parcels, neighbors, layout, defaultStation
             >
               {saving === "pdf" ? "PDF 만드는 중…" : "PDF 저장 (A3)"}
             </button>
+            <label
+              className="h-9 flex items-center gap-1.5 px-2 text-[12px] text-slate-300 cursor-pointer select-none"
+              title="CAD 도면의 모듈 안쪽 색 채움 — 켜도 모듈 1장은 블록 1개로 셉니다"
+            >
+              <input type="checkbox" checked={fillModules} onChange={e => setFillModules(e.target.checked)} className="accent-sky-500" />
+              CAD 모듈 색 채움
+            </label>
             <button
               onClick={saveDxf}
               disabled={!!saving}
@@ -124,7 +132,7 @@ export default function SheetExport({ parcels, neighbors, layout, defaultStation
           )}
         </div>
         <div className="shrink-0 px-5 py-2 text-[11.5px] text-slate-500 border-t border-slate-200">
-          A3로 인쇄해도 도각 비율이 유지됩니다. DXF는 배치도가 실제 TM 좌표에 놓이고, 회사 도각은 축척 배율로 둘러싸므로 지적도·측량도와 바로 겹쳐 볼 수 있습니다.
+          A3로 인쇄해도 도각 비율이 유지됩니다. DXF는 배치도가 실제 TM 좌표에 놓이고(회사 도각은 축척 배율), 모듈 1장이 블록 1개(이름 PV_{layout.options.module.watt}W)라 블록 개수로 수량을 셀 수 있습니다.
         </div>
       </div>
     </div>

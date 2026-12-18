@@ -25,7 +25,17 @@ export function renderSheetCanvas(sheet: Sheet, pxPerMm: number): HTMLCanvasElem
   const prims = [...sheet.prims].map((p, i) => ({ p, i })).sort((a, b) => order(a.p) - order(b.p) || a.i - b.i);
 
   for (const { p } of prims) {
-    if (p.k === "fill") {
+    if (p.k === "module") {
+      ctx.beginPath();
+      p.pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+      ctx.closePath();
+      ctx.fillStyle = "#1e3a8a";
+      ctx.fill();
+      ctx.strokeStyle = "#c7d2fe";
+      ctx.lineWidth = Math.max(0.5, 0.05 * pxPerMm);
+      ctx.setLineDash([]);
+      ctx.stroke();
+    } else if (p.k === "fill") {
       ctx.beginPath();
       for (const r of p.rings) {
         r.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
@@ -93,9 +103,17 @@ const HEX_ACI: Record<string, number> = {
   "#111827": 7, "#000000": 7, "#ffffff": 255, "#0b1b33": 176, "#1e3a8a": 176, "#dc2626": 1, "#9ca3af": 8,
   "#c7d2fe": 9, "#eef2f7": 254, "#475569": 8, "#334155": 8, "#b45309": 30, "#7dd3fc": 4, "#cbd5e1": 9, "#94a3b8": 9,
 };
-const aciOf = (p: Prim) => p.aci ?? HEX_ACI[p.color.toLowerCase()] ?? 7;
+const aciOf = (p: Exclude<Prim, { k: "module" }>) => p.aci ?? HEX_ACI[p.color.toLowerCase()] ?? 7;
 
-export function buildSheetDxf(sheet: Sheet): string {
+/** CAD에서 남기는 채움 (나머지 표 배경·범례·상세도 채움은 수정 편의상 생략) */
+const DXF_FILL_LAYERS = new Set(["TITLE", "SHEET_HEAD", "SHEET_NORTH", "SHEET_SCALE"]);
+
+export interface SheetDxfOptions {
+  /** 모듈 블록 안에 색 채움 (기본: 외곽선만) */
+  fillModules?: boolean;
+}
+
+export function buildSheetDxf(sheet: Sheet, opt: SheetDxfOptions = {}): string {
   const s = sheet.scale / 1000; // 용지 mm → m
   const tx = (x: number) => sheet.ox + x * s;
   const ty = (y: number) => sheet.oy + y * s;
@@ -128,6 +146,26 @@ export function buildSheetDxf(sheet: Sheet): string {
   w.g(0, "ENDTAB");
   w.g(0, "ENDSEC");
 
+  // 모듈 블록: 기준점 = 남서 모서리, 실제 크기(m) — 1장 = INSERT 1개
+  const mw = sheet.module.w, md = sheet.module.d;
+  w.g(0, "SECTION"); w.g(2, "BLOCKS");
+  w.g(0, "BLOCK"); w.g(8, "0"); w.g(2, sheet.module.name); w.g(70, 0); w.g(10, 0); w.g(20, 0); w.g(30, 0); w.g(3, sheet.module.name);
+  if (opt.fillModules) {
+    for (const [a, b, c] of [[[0, 0], [mw, 0], [mw, md]], [[0, 0], [mw, md], [0, md]]]) {
+      w.g(0, "SOLID"); w.g(8, "0"); w.g(62, 176);
+      w.g(10, a[0]); w.g(20, a[1]); w.g(30, 0);
+      w.g(11, b[0]); w.g(21, b[1]); w.g(31, 0);
+      w.g(12, c[0]); w.g(22, c[1]); w.g(32, 0);
+      w.g(13, c[0]); w.g(23, c[1]); w.g(33, 0);
+    }
+  }
+  // 색 BYBLOCK(0): 넣은 INSERT의 색을 따름
+  w.g(0, "POLYLINE"); w.g(8, "0"); w.g(62, 0); w.g(66, 1); w.g(10, 0); w.g(20, 0); w.g(30, 0); w.g(70, 1);
+  for (const [x, y] of [[0, 0], [mw, 0], [mw, md], [0, md]]) { w.g(0, "VERTEX"); w.g(8, "0"); w.g(10, x); w.g(20, y); w.g(30, 0); }
+  w.g(0, "SEQEND"); w.g(8, "0");
+  w.g(0, "ENDBLK"); w.g(8, "0");
+  w.g(0, "ENDSEC");
+
   w.g(0, "SECTION"); w.g(2, "ENTITIES");
   const solid = (a: number[], b: number[], c: number[], layer: string, aci: number) => {
     w.g(0, "SOLID"); w.g(8, layer); w.g(62, aci);
@@ -137,8 +175,17 @@ export function buildSheetDxf(sheet: Sheet): string {
     w.g(13, tx(c[0])); w.g(23, ty(c[1])); w.g(33, 0);
   };
   for (const p of sheet.prims) {
+    if (p.k === "module") {
+      const [sw, se] = p.pts;
+      const rot = (Math.atan2(se[1] - sw[1], se[0] - sw[0]) * 180) / Math.PI;
+      w.g(0, "INSERT"); w.g(8, p.layer); w.g(62, 5); w.g(2, sheet.module.name);
+      w.g(10, tx(sw[0])); w.g(20, ty(sw[1])); w.g(30, 0);
+      if (Math.abs(rot) > 0.05) w.g(50, rot); // 도북 정렬 오차(0.001° 수준)는 0으로
+      continue;
+    }
     const aci = aciOf(p);
     if (p.k === "fill") {
+      if (!DXF_FILL_LAYERS.has(p.layer)) continue;
       if (p.tris?.length) for (const t of p.tris) solid([t[0], t[1]], [t[2], t[3]], [t[4], t[5]], p.layer, aci);
       else {
         // 볼록 다각형(사각형·화살표) — 부채꼴 분할
