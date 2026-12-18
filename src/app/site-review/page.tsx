@@ -5,6 +5,8 @@ import AppHeader from "@/components/AppHeader";
 import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/components/siteReview/SiteReviewMap";
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
+import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
+import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
 import { analyzeSlope, DEFAULT_SLOPE_LIMIT, overShare, SLOPE_LIMITS, slopeClasses, slopeImage, type SlopeAnalysis, type SlopeStats } from "@/lib/siteReview/slope";
@@ -19,6 +21,7 @@ const CONCURRENCY = 4;
 const NEIGHBOR_RADII = [50, 100, 150, 200, 250, 300];
 const DEFAULT_NEIGHBOR_RADIUS = 200;
 const PY = 0.3025;
+const LAST_INPUT_KEY = "site_review_last_input";
 
 type Filter = "전체" | Verdict | "오류";
 
@@ -83,6 +86,18 @@ export default function SiteReviewPage() {
   const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
   // 지도 이동 요청: 필지가 지도에 그려진 뒤(자식 effect 이후) 실행되도록 effect로 처리
   const [fitToken, setFitToken] = useState(0);
+
+  // 마지막 입력을 브라우저에 보관 → 새로고침·화면 이동 후에도 다시 적지 않게
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const saved = localStorage.getItem(LAST_INPUT_KEY);
+      if (saved) setInput(v => v || saved);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    if (input) localStorage.setItem(LAST_INPUT_KEY, input);
+  }, [input]);
 
   const preview = useMemo(() => parseParcelText(input), [input]);
   const previewCount = preview.reduce((s, g) => s + g.parcels.length, 0);
@@ -278,16 +293,17 @@ export default function SiteReviewPage() {
   }, []);
 
   // ── 조회 실행 ──
-  const run = useCallback(async () => {
-    const parsed = parseParcelText(input);
+  // text·regionMap: 저장된 부지를 불러와 바로 조회할 때 (상태 갱신을 기다리지 않도록 직접 전달)
+  const run = useCallback(async (text: string = input, regionMap?: Record<string, string>) => {
+    const parsed = parseParcelText(text);
     const list: ReviewParcel[] = parsed.flatMap(g => {
-      const region = resolvedRegion(g.region);
+      const region = regionMap?.[g.region] ?? resolvedRegion(g.region);
       return g.parcels.map(p => ({ ...p, region, address: `${region} ${p.jibun}`.trim(), status: "pending" as const }));
     });
     if (list.length === 0) return;
 
     const runId = ++runIdRef.current;
-    setLastRunInput(input);
+    setLastRunInput(text);
     setRunning(true);
     setSelectedId(null);
     setFilter("전체");
@@ -402,6 +418,48 @@ export default function SiteReviewPage() {
     }
   };
 
+  // ── 저장된 부지: 마지막 조회 입력 + 설정 저장, 불러오면 그대로 재조회 ──
+  const savePayload = useMemo<SavePayload | null>(() => {
+    if (running || !lastRunInput || stats.done === 0) return null;
+    const regions: Record<string, string> = {};
+    for (const g of parseParcelText(lastRunInput)) {
+      const resolved = groups.find(x => x.index === g.index)?.region;
+      if (g.region && resolved) regions[g.region] = resolved;
+    }
+    return {
+      input_text: lastRunInput,
+      options: { regions, radius, slopeLimit, slopeOn, setbackOn, setbackDist },
+      summary: { parcels: stats.done, area: stats.area, ok: stats.ok, review: stats.review, block: stats.block },
+    };
+  }, [running, lastRunInput, stats, groups, radius, slopeLimit, slopeOn, setbackOn, setbackDist]);
+  const defaultSaveName = useMemo(() => {
+    const g = groups[0];
+    if (!g) return "";
+    const dong = g.region.split(" ").slice(-1)[0];
+    return `${dong} ${g.items[0]?.jibun ?? ""}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}`.trim();
+  }, [groups, parcels.length]);
+
+  const loadSaved = (item: SavedReview) => {
+    const o = item.options ?? ({} as SavedReview["options"]);
+    if (o.regions) {
+      setResolutions(prev => ({
+        ...prev,
+        ...Object.fromEntries(Object.entries(o.regions).map(([raw, v]) => [raw, { status: "ok", candidates: [v], chosen: v } as Resolution])),
+      }));
+    }
+    if (o.radius) {
+      setRadius(o.radius);
+      radiusRef.current = o.radius;
+    }
+    if (o.slopeLimit) setSlopeLimit(o.slopeLimit);
+    setSlopeOn(!!o.slopeOn);
+    setSetbackOn(!!o.setbackOn);
+    if (o.setbackDist) setSetbackDist(o.setbackDist);
+    if (solarOpen) closeSolar();
+    setInput(item.input_text);
+    run(item.input_text, o.regions ?? {});
+  };
+
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
     const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings);
@@ -468,6 +526,9 @@ export default function SiteReviewPage() {
             {/* 입력 */}
             <section className="p-5 border-b border-slate-200">
               <SectionTitle step="01" title="검토 대상 지번 입력" />
+              <div className="mt-3">
+                <SavedReviews payload={savePayload} defaultName={defaultSaveName} onLoad={loadSaved} />
+              </div>
               <p className="text-[12px] text-slate-500 mt-1.5 mb-3 leading-relaxed">
                 행정구역 뒤에 지번을 나열하세요. 줄바꿈·쉼표·마침표 모두 구분자로 인식하며, 생략된 상위 행정구역은 앞 줄에서 이어받습니다.
               </p>
@@ -509,7 +570,7 @@ export default function SiteReviewPage() {
               )}
 
               <button
-                onClick={run}
+                onClick={() => run()}
                 disabled={running || previewCount === 0 || unresolvedAmbiguous.length > 0 || resolving}
                 className="mt-4 w-full h-10 rounded-md bg-[#0b1b33] text-white text-[13px] font-semibold tracking-tight hover:bg-[#13294b] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
               >

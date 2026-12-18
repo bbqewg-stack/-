@@ -45,3 +45,6 @@ next-env.d.ts
 
 # 빌드 시 node_modules에서 복사되는 MapLibre 워커
 /public/maplibre/
+
+# 테스트 출력물·참고 파일 (커밋 안 함)
+/_참고자료/
