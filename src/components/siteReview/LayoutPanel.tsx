@@ -11,8 +11,7 @@ import {
   type LayoutResult,
   type TerrainMode,
 } from "@/lib/siteReview/autoLayout";
-import type { NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
-import SheetExport from "./SheetExport";
+import type { ReviewParcel } from "@/lib/siteReview/types";
 
 export const LAYOUT_PANEL_W = 400;
 const NAVY = "#0b1b33";
@@ -35,14 +34,12 @@ interface Props {
   /** 저장된 부지를 불러와 자동으로 배치 중 */
   autoRunning?: boolean;
   onClose: () => void;
-  /** 도면 출력용 */
-  neighbors: NeighborParcel[];
-  defaultStation: string;
-  location: string;
+  /** 산출물 — 결과가 현재 조건과 같을 때만 활성 */
+  onExportSheet: () => void;
+  onProposal: () => void;
 }
 
-export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, neighbors, defaultStation, location }: Props) {
-  const [sheetOpen, setSheetOpen] = useState(false);
+export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, onExportSheet, onProposal }: Props) {
   const [running, setRunning] = useState(false);
   const busy = running || !!autoRunning;
   const [error, setError] = useState("");
@@ -52,6 +49,8 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
   const [flatRaw, flatPitch] = pitchFor(o, 0);
   const ready = parcels.some(p => p.status === "done" && p.geometry);
   const stale = result && JSON.stringify(result.options) !== JSON.stringify(o);
+  const outputReady = !!result?.blocks.length && !stale && !busy;
+  const outputHint = !result?.blocks.length ? "자동 배치를 먼저 실행하세요" : stale ? "조건이 바뀌었습니다 — 다시 배치한 뒤 출력하세요" : "";
 
   const run = async () => {
     setRunning(true);
@@ -66,17 +65,6 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
   };
 
   return (
-    <>
-    {sheetOpen && result && (
-      <SheetExport
-        parcels={parcels}
-        neighbors={neighbors}
-        layout={result}
-        defaultStation={defaultStation}
-        location={location}
-        onClose={() => setSheetOpen(false)}
-      />
-    )}
     <div
       className="absolute top-3 bottom-3 right-[54px] z-[600] flex flex-col rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden text-slate-700"
       style={{ width: LAYOUT_PANEL_W }}
@@ -88,18 +76,28 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
             <div className="text-[19px] font-bold mt-0.5 tracking-tight">규칙 자동 배치</div>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setSheetOpen(true)}
-              disabled={!result?.blocks.length || (!!result && JSON.stringify(result.options) !== JSON.stringify(o))}
-              className="h-8 px-3 rounded-md bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 disabled:text-slate-400 text-white text-[12.5px] font-semibold"
-              title="회사 도각에 맞춘 모듈 배치도 (PDF A3 · CAD DXF) — 조건을 바꿨다면 다시 배치한 뒤 출력"
-            >
-              도면 출력
-            </button>
             <button onClick={onClose} className="w-8 h-8 -mr-1.5 rounded hover:bg-white/10 grid place-items-center text-slate-300" aria-label="닫기">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-1.5">
+          <button
+            onClick={onExportSheet}
+            disabled={!outputReady}
+            className="h-8 rounded-md bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 disabled:text-slate-400 text-white text-[12.5px] font-semibold"
+            title={outputHint || "회사 도각에 맞춘 모듈 배치도 (PDF A3 · CAD DXF)"}
+          >
+            모듈 배치도 출력
+          </button>
+          <button
+            onClick={onProposal}
+            disabled={!outputReady}
+            className="h-8 rounded-md bg-white/10 hover:bg-white/20 ring-1 ring-white/20 disabled:ring-0 disabled:text-slate-400 text-white text-[12.5px] font-semibold"
+            title={outputHint || "이 배치 결과로 사업제안서 작성 (새 탭)"}
+          >
+            사업제안서 작성
+          </button>
         </div>
         {result && (
           <div className="mt-3 grid grid-cols-3 gap-px rounded-md overflow-hidden bg-white/10 ring-1 ring-white/10">
@@ -252,7 +250,6 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
         )}
       </div>
     </div>
-    </>
   );
 }
 

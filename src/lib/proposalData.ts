@@ -8,6 +8,21 @@ export interface ProposalZone {
   angle: number;
 }
 
+export type SiteType = "roof" | "land";
+
+export const SITE_TYPE_LABEL: Record<SiteType, { kind: string; scale: string; structure: string[] }> = {
+  roof: {
+    kind: "건물 지붕·옥상 태양광",
+    scale: "지붕·옥상형",
+    structure: ["지붕 하중 구조 검토", "앵커 볼트 시공", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"],
+  },
+  land: {
+    kind: "토지(지상) 태양광",
+    scale: "지상 고정식",
+    structure: ["부지 정지 및 토목 공사", "배수·법면 보호 시설", "기초(파일) 시공 및 구조물 설치", "모듈 고정 프레임 설치"],
+  },
+};
+
 export interface ProposalData {
   projectName: string;
   location: string;
@@ -23,6 +38,8 @@ export interface ProposalData {
   systemEfficiency: number;
   zones: ProposalZone[];
   mapImageDataUrl: string;
+  /** 설치 유형 — 없으면 지붕형(기존 모듈 배치도 연동) */
+  siteType?: SiteType;
   // editable
   clientName: string;
   smpRate: number;              // SMP 단가 (원/kWh)

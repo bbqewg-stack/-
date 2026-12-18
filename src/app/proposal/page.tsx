@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   ProposalData,
   loadProposalData,
+  SITE_TYPE_LABEL,
+  type SiteType,
   saveProposalData,
   calcAnnualGenerationKwh,
   calcAnnualRevenueWan,
@@ -73,6 +75,12 @@ function EditSidebar({ data, onChange }: { data: ProposalData; onChange: (d: Pro
       </Field>
       <Field label="설치 위치">
         <input className={inputCls} value={data.location} onChange={e => set({ location: e.target.value })} />
+      </Field>
+      <Field label="설치 유형">
+        <select className={inputCls} value={data.siteType ?? "roof"} onChange={e => set({ siteType: e.target.value as SiteType })}>
+          <option value="land">토지(지상) 태양광</option>
+          <option value="roof">건물 지붕·옥상 태양광</option>
+        </select>
       </Field>
       <Field label="제안서 날짜">
         <input className={inputCls} value={data.proposalDate} onChange={e => set({ proposalDate: e.target.value })} />
@@ -287,7 +295,7 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
                 {[
                   ["사업명", data.projectName || "태양광 발전소"],
                   ["설치 위치", data.location || "-"],
-                  ["사업 구분", "건물 지붕·옥상 태양광"],
+                  ["사업 구분", SITE_TYPE_LABEL[data.siteType ?? "roof"].kind],
                   ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압 연계" : "380V 저압 연계"],
                   ["모듈 방위각", data.zones.length > 0 ? (() => {
                     const angles = data.zones.map(z => z.angle);
@@ -747,7 +755,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
                 ["공사명", data.projectName || "태양광발전소"],
                 ["설치 위치", data.location || "-"],
                 ["사업자명", data.clientName || "-"],
-                ["시설 규모", `지붕·옥상형 / ${fmtKw(data.totalCapacityKw)}`],
+                ["시설 규모", `${SITE_TYPE_LABEL[data.siteType ?? "roof"].scale} / ${fmtKw(data.totalCapacityKw)}`],
                 ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압 연계" : "380V 저압 연계"],
                 ["예상 공사금액", fmtWan(calcConstructionCostWan(data)) + " (VAT 별도)"],
               ].map(([k, v], i) => (
@@ -790,7 +798,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
         <div className="border border-slate-200 rounded-b-lg p-3">
           <div className="grid grid-cols-3 gap-3">
             {[
-              { title: "구조물 공사", items: ["지붕 하중 구조 검토", "앵커 볼트 시공", "철골 구조물 제작·설치", "모듈 고정 프레임 설치"] },
+              { title: "구조물 공사", items: SITE_TYPE_LABEL[data.siteType ?? "roof"].structure },
               { title: "전기 공사", items: ["모듈 직·병렬 배선 (DC)", "접속함·인버터 설치", "AC 배선·분전반 공사", "계통연계 및 한전 협의"] },
               { title: "인허가 및 준공", items: ["발전사업허가 취득", "사용전 안전검사", "준공검사 및 에너지관리공단 등록", "PPA 계약 및 상업운전"] },
             ].map(({ title, items }, i) => (

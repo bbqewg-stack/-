@@ -63,6 +63,8 @@ const W = 841, H = 599.5;
 const AREA = { x0: 10.4, y0: 46.1, x1: 830.6, y1: 589.1 };
 const PANEL_X = 636;
 const MAP = { x0: AREA.x0 + 14, y0: AREA.y0 + 14, x1: PANEL_X - 14, y1: AREA.y1 - 14 };
+/** 도면(배치도) 영역 — 제안서용 이미지는 이 부분만 잘라 쓴다 */
+export const SHEET_MAP_REGION = { x0: AREA.x0 + 1, y0: AREA.y0 + 1, x1: PANEL_X - 1, y1: AREA.y1 - 1 };
 const SCALES = [100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000];
 
 const NAVY = "#0b1b33";

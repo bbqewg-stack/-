@@ -1,7 +1,7 @@
 // 모듈 배치도(Sheet) 출력: PDF(A3, 캔버스 래스터) · DXF(R12, 도면 영역 = 실제 TM 좌표)
 
 import { DxfWriter, dxfText } from "./dxf";
-import type { Prim, Sheet } from "./sheet";
+import { SHEET_MAP_REGION, type Prim, type Sheet } from "./sheet";
 
 // ── 캔버스 ──
 const KOREAN_FONT = '"Pretendard Variable", Pretendard, "Malgun Gothic", sans-serif';
@@ -90,6 +90,18 @@ export async function saveSheetPdf(sheet: Sheet, fileName: string, dpi = 300) {
   pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", (PW - w) / 2, (PH - h) / 2, w, h, undefined, "FAST");
   pdf.setProperties({ title: `${sheet.stationName} 모듈 배치도` });
   pdf.save(fileName);
+}
+
+/** 도각 없이 배치도 영역만 (사업제안서 삽입용, JPEG data URL — localStorage 용량 고려) */
+export function sheetMapImage(sheet: Sheet, widthPx = 1600, quality = 0.88): string {
+  const r = SHEET_MAP_REGION;
+  const k = widthPx / (r.x1 - r.x0);
+  const full = renderSheetCanvas(sheet, k);
+  const c = document.createElement("canvas");
+  c.width = Math.round((r.x1 - r.x0) * k);
+  c.height = Math.round((r.y1 - r.y0) * k);
+  c.getContext("2d")!.drawImage(full, r.x0 * k, (sheet.h - r.y1) * k, c.width, c.height, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", quality);
 }
 
 /** 미리보기 이미지 (data URL) */

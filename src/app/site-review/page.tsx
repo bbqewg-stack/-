@@ -7,8 +7,10 @@ import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/S
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
+import SheetExport from "@/components/siteReview/SheetExport";
+import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
 import { defaultStationName } from "@/lib/siteReview/sheet";
-import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
+import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, TERRAIN_MODE_LABEL, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
@@ -242,6 +244,11 @@ export default function SiteReviewPage() {
   const [layoutResult, setLayoutResult] = useState<LayoutResult | null>(null);
   const [layoutOptions, setLayoutOptions] = useState<LayoutOptions>(DEFAULT_LAYOUT_OPTIONS);
   const [layoutAutoRunning, setLayoutAutoRunning] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [proposalNotice, setProposalNotice] = useState("");
+  /** 산출물(도면·제안서)은 화면의 조건과 같은 결과일 때만 */
+  const layoutReady =
+    !!layoutResult?.blocks.length && !layoutAutoRunning && JSON.stringify(layoutResult.options) === JSON.stringify(layoutOptions);
   const baseOverlays = solarOverlays.length ? solarOverlays : slopeOverlays;
   const overlays = useMemo(
     () => (layoutOpen && layoutResult?.overlay ? [...baseOverlays, layoutResult.overlay] : baseOverlays),
@@ -522,6 +529,15 @@ export default function SiteReviewPage() {
     }
   };
 
+  const stationName = defaultStationName(groups[0]?.region ?? "");
+
+  const makeProposal = () => {
+    if (!layoutResult || !layoutReady) return;
+    const data = proposalFromLayout({ parcels: siteParcels, neighbors, layout: layoutResult, stationName, location: sheetLocation });
+    const opened = openProposal(data);
+    setProposalNotice(opened ? "" : "팝업이 차단되었습니다. 브라우저 주소창의 팝업 허용 후 다시 눌러주세요.");
+  };
+
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
     const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings, layoutResult);
@@ -580,6 +596,17 @@ export default function SiteReviewPage() {
         active="/site-review"
         right={<span className="text-[11px] text-slate-400">데이터 출처 · 국토교통부 VWorld</span>}
       />
+
+      {sheetOpen && layoutResult && layoutReady && (
+        <SheetExport
+          parcels={siteParcels}
+          neighbors={neighbors}
+          layout={layoutResult}
+          defaultStation={stationName}
+          location={sheetLocation}
+          onClose={() => setSheetOpen(false)}
+        />
+      )}
 
       <div className="flex-1 flex min-h-0">
         {/* ── 좌측 패널 ── */}
@@ -712,6 +739,67 @@ export default function SiteReviewPage() {
                       </button>
                     );
                   })}
+                </div>
+              </section>
+            )}
+
+            {/* 설계·산출물 — 부지 검토에서 배치·도면·제안서까지 한 번에 */}
+            {hasResult && (
+              <section className="p-5 border-b border-slate-200">
+                <SectionTitle step="03" title="설계 · 산출물" />
+                <p className="mt-1.5 text-[12px] text-slate-500 leading-relaxed">
+                  자동 배치 결과로 회사 도각 도면과 사업제안서를 바로 만듭니다. 배치 조건을 바꾸면 다시 배치한 뒤 출력할 수 있습니다.
+                </p>
+                <div className="mt-3 rounded-md border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+                  <WorkRow
+                    no="1"
+                    title="규칙 자동 배치"
+                    desc={
+                      layoutResult
+                        ? `${TERRAIN_MODE_LABEL[layoutResult.options.terrain]} · ${fmt(layoutResult.kw, 2)}kW · ${fmt(layoutResult.modules)}장`
+                        : `${layoutOptions.module.label} · ${layoutOptions.rows * layoutOptions.cols}장 블록 · 음영 간격 자동`
+                    }
+                    state={
+                      layoutAutoRunning ? "run" : layoutReady ? "done" : layoutResult ? "warn" : "idle"
+                    }
+                    note={layoutResult && !layoutReady && !layoutAutoRunning ? "조건이 바뀌었습니다 — 다시 배치하세요" : undefined}
+                  >
+                    <WorkButton onClick={toggleLayout} disabled={!stats.done || running || layoutOpen} primary={!layoutResult}>
+                      {layoutOpen ? "패널 열림" : "배치 시작"}
+                    </WorkButton>
+                  </WorkRow>
+                  <WorkRow no="2" title="모듈 배치도" desc="회사 도각 · PDF(A3) / CAD(DXF)" state={layoutReady ? "ready" : "lock"}>
+                    <WorkButton onClick={() => setSheetOpen(true)} disabled={!layoutReady} primary>
+                      도면 출력
+                    </WorkButton>
+                  </WorkRow>
+                  <WorkRow
+                    no="3"
+                    title="사업제안서"
+                    desc="배치 용량·모듈·직병렬·배치도 자동 반영"
+                    state={layoutReady ? "ready" : "lock"}
+                    note={proposalNotice || undefined}
+                  >
+                    <WorkButton onClick={makeProposal} disabled={!layoutReady} primary>
+                      제안서 작성
+                    </WorkButton>
+                  </WorkRow>
+                  <WorkRow no="4" title="검토 자료" desc="부지 검토도(DXF) · 필지별 검토표(엑셀)" state={stats.done ? "ready" : "lock"}>
+                    <div className="flex gap-1">
+                      <WorkButton onClick={exportDxf} disabled={!stats.done || running || neighborState === "loading"}>
+                        DXF
+                      </WorkButton>
+                      <WorkButton onClick={exportExcel} disabled={!stats.finished || running}>
+                        엑셀
+                      </WorkButton>
+                    </div>
+                  </WorkRow>
+                </div>
+                <div className="mt-2.5 flex items-center justify-between text-[11.5px] text-slate-500">
+                  <span>{layoutReady ? "" : "도면·제안서는 자동 배치 후 사용할 수 있습니다."}</span>
+                  <a href="/proposal/new" target="_blank" rel="noreferrer" className="shrink-0 text-sky-700 hover:underline underline-offset-2">
+                    제안서 직접 입력 →
+                  </a>
                 </div>
               </section>
             )}
@@ -1023,9 +1111,8 @@ export default function SiteReviewPage() {
                 onOptions={setLayoutOptions}
                 autoRunning={layoutAutoRunning}
                 onClose={toggleLayout}
-                neighbors={neighbors}
-                defaultStation={defaultStationName(groups[0]?.region ?? "")}
-                location={sheetLocation}
+                onExportSheet={() => setSheetOpen(true)}
+                onProposal={makeProposal}
               />
             )}
 
@@ -1228,6 +1315,56 @@ function RegionStatus({ res, onChoose }: { res?: Resolution; onChoose: (v: strin
         ))}
       </select>
     </div>
+  );
+}
+
+type WorkState = "idle" | "run" | "done" | "warn" | "ready" | "lock";
+
+const WORK_STATE: Record<WorkState, { label: string; cls: string }> = {
+  idle: { label: "대기", cls: "bg-slate-100 text-slate-500" },
+  run: { label: "계산 중", cls: "bg-sky-50 text-sky-700 ring-1 ring-sky-200" },
+  done: { label: "완료", cls: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" },
+  warn: { label: "재배치", cls: "bg-amber-50 text-amber-700 ring-1 ring-amber-200" },
+  ready: { label: "가능", cls: "bg-sky-50 text-sky-700 ring-1 ring-sky-200" },
+  lock: { label: "배치 필요", cls: "bg-slate-100 text-slate-400" },
+};
+
+/** 설계·산출물 단계 한 줄 */
+function WorkRow({ no, title, desc, state, note, children }: { no: string; title: string; desc: string; state: WorkState; note?: string; children: React.ReactNode }) {
+  const st = WORK_STATE[state];
+  return (
+    <div className="px-3 py-2.5 flex items-center gap-3 bg-white">
+      <span className={`w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-bold tabular-nums ${state === "done" ? "bg-[#0b1b33] text-white" : "bg-slate-100 text-slate-500"}`}>
+        {no}
+      </span>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[13px] font-semibold text-slate-800">{title}</span>
+          <span className={`px-1.5 h-[18px] leading-[18px] rounded text-[10.5px] font-semibold ${st.cls}`}>{st.label}</span>
+        </div>
+        <div className="mt-0.5 text-[11.5px] text-slate-500 truncate tabular-nums" title={desc}>
+          {desc}
+        </div>
+        {note && <div className="mt-0.5 text-[11px] text-amber-700">{note}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function WorkButton({ onClick, disabled, primary, children }: { onClick: () => void; disabled?: boolean; primary?: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`h-7 px-2.5 shrink-0 rounded-md text-[12px] font-semibold transition-colors disabled:cursor-not-allowed ${
+        primary
+          ? "bg-[#0b1b33] text-white hover:bg-[#13294b] disabled:bg-slate-200 disabled:text-slate-400"
+          : "border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
