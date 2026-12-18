@@ -9,6 +9,7 @@ import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedRev
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
 import SheetExport from "@/components/siteReview/SheetExport";
 import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
+import { useProposalDefaults } from "@/lib/proposalDefaultsClient";
 import { defaultStationName } from "@/lib/siteReview/sheet";
 import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, TERRAIN_MODE_LABEL, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
@@ -246,6 +247,7 @@ export default function SiteReviewPage() {
   const [layoutAutoRunning, setLayoutAutoRunning] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [proposalNotice, setProposalNotice] = useState("");
+  const proposalDefaults = useProposalDefaults();
   /** 산출물(도면·제안서)은 화면의 조건과 같은 결과일 때만 */
   const layoutReady =
     !!layoutResult?.blocks.length && !layoutAutoRunning && JSON.stringify(layoutResult.options) === JSON.stringify(layoutOptions);
@@ -535,7 +537,7 @@ export default function SiteReviewPage() {
 
   const makeProposal = () => {
     if (!layoutResult || !layoutReady) return;
-    const data = proposalFromLayout({ parcels: siteParcels, neighbors, layout: layoutResult, stationName, location: sheetLocation });
+    const data = proposalFromLayout({ parcels: siteParcels, neighbors, layout: layoutResult, stationName, location: sheetLocation, defaults: proposalDefaults });
     const opened = openProposal(data);
     setProposalNotice(opened ? "" : "팝업이 차단되었습니다. 브라우저 주소창의 팝업 허용 후 다시 눌러주세요.");
   };

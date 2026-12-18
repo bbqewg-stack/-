@@ -57,22 +57,6 @@ export interface ProposalData {
   companyLicense: string;
 }
 
-export const DEFAULT_PROPOSAL: Partial<ProposalData> = {
-  clientName: "",
-  smpRate: 126,
-  recRate: 72,
-  recWeight: 1,
-  constructionUnitPriceWan: 95,
-  proposalDate: new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long" }),
-  companyName: "주식회사 티앤이",
-  companyTel: "055-291-5567",
-  companyFax: "055-291-5568",
-  companyEmail: "tnekbt1041@naver.com",
-  companyWeb: "www.tneepc.com",
-  companyAddress: "경남 창원시 의창구 동읍 신촌본포로426",
-  companyLicense: "제 경남-02113 호",
-};
-
 export const BLANK_PROPOSAL: ProposalData = {
   projectName: "태양광 발전소",
   location: "",
@@ -102,6 +86,70 @@ export const BLANK_PROPOSAL: ProposalData = {
   companyAddress: "경남 창원시 의창구 동읍 신촌본포로426",
   companyLicense: "제 경남-02113 호",
 };
+
+// ── 회사 기본값 (관리자 화면에서 설정, 전 직원 공통) ──
+// 제안서를 새로 만들 때 이 값으로 채우고, 현장별 금액은 제안서 화면 편집에서 그 제안서에만 바꾼다.
+export interface ProposalDefaults {
+  smpRate: number;
+  recRate: number;
+  recWeight: number;
+  constructionUnitPriceWan: number;
+  peakSunHours: number;
+  /** 0~1 */
+  systemEfficiency: number;
+  companyName: string;
+  companyTel: string;
+  companyFax: string;
+  companyEmail: string;
+  companyWeb: string;
+  companyAddress: string;
+  companyLicense: string;
+}
+
+export const FACTORY_PROPOSAL_DEFAULTS: ProposalDefaults = {
+  smpRate: 126,
+  recRate: 72,
+  recWeight: 1,
+  constructionUnitPriceWan: 95,
+  peakSunHours: 3.6,
+  systemEfficiency: 1,
+  companyName: "주식회사 티앤이",
+  companyTel: "055-291-5567",
+  companyFax: "055-291-5568",
+  companyEmail: "tnekbt1041@naver.com",
+  companyWeb: "www.tneepc.com",
+  companyAddress: "경남 창원시 의창구 동읍 신촌본포로426",
+  companyLicense: "제 경남-02113 호",
+};
+
+const NUM_RANGE: Record<"smpRate" | "recRate" | "recWeight" | "constructionUnitPriceWan" | "peakSunHours" | "systemEfficiency", [number, number]> = {
+  smpRate: [0, 1000],
+  recRate: [0, 1000],
+  recWeight: [0, 10],
+  constructionUnitPriceWan: [0, 1000],
+  peakSunHours: [0.5, 8],
+  systemEfficiency: [0.3, 1.2],
+};
+const TEXT_KEYS = ["companyName", "companyTel", "companyFax", "companyEmail", "companyWeb", "companyAddress", "companyLicense"] as const;
+
+/** 저장값·입력값 정리: 빠지거나 범위를 벗어난 값은 공장 기본값으로 */
+export function normalizeProposalDefaults(raw: unknown): ProposalDefaults {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out = { ...FACTORY_PROPOSAL_DEFAULTS };
+  for (const [k, [lo, hi]] of Object.entries(NUM_RANGE) as [keyof typeof NUM_RANGE, [number, number]][]) {
+    const v = Number(r[k]);
+    if (r[k] !== undefined && r[k] !== "" && Number.isFinite(v) && v >= lo && v <= hi) out[k] = v;
+  }
+  for (const k of TEXT_KEYS) {
+    if (typeof r[k] === "string") out[k] = (r[k] as string).trim().slice(0, 120);
+  }
+  return out;
+}
+
+/** 제안서 데이터에 회사 기본값 적용 (금액·발전 조건·회사 정보) */
+export function withProposalDefaults<T extends Partial<ProposalData>>(data: T, d: ProposalDefaults): T {
+  return { ...data, ...d };
+}
 
 export function calcBlendedRate(data: Pick<ProposalData, "smpRate" | "recRate" | "recWeight">): number {
   return data.smpRate + data.recRate * data.recWeight;

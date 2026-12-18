@@ -3,7 +3,8 @@
 import { useState, RefObject, useCallback } from "react";
 import { ModuleConfig, ZoneAdjust, MODULE_LAYOUT_LIMIT } from "@/lib/moduleLayout";
 import { KakaoMapHandle, SavedPolygon, EXCLUSION_REASON_PRESETS, getExclusionColor } from "@/components/KakaoMap";
-import { saveProposalData, DEFAULT_PROPOSAL, ProposalData } from "@/lib/proposalData";
+import { saveProposalData, BLANK_PROPOSAL, ProposalData } from "@/lib/proposalData";
+import { useProposalDefaults } from "@/lib/proposalDefaultsClient";
 
 interface Coord {
   lat: number;
@@ -97,6 +98,7 @@ export default function ModuleLayoutPanel({
   onLoadProject,
   externalLocation,
 }: ModuleLayoutPanelProps) {
+  const proposalDefaults = useProposalDefaults();
   const [peakSunHours, setPeakSunHours] = useState(3.6);
   const [systemEfficiency, setSystemEfficiency] = useState(100);
   const [modulesPerString, setModulesPerString] = useState(15);
@@ -236,7 +238,10 @@ export default function ModuleLayoutPanel({
       p.wattage === moduleConfig.moduleWattage
     );
     const baseData: ProposalData = {
-      ...(DEFAULT_PROPOSAL as ProposalData),
+      ...BLANK_PROPOSAL,
+      // 금액·회사 정보 = 회사 기본값(관리자 설정), 현장별 변경은 제안서 화면 편집에서
+      ...proposalDefaults,
+      siteType: "roof",
       projectName,
       location,
       totalCapacityKw: capacityKw,
@@ -257,12 +262,7 @@ export default function ModuleLayoutPanel({
         angle: inc.angle ?? 0,
       })),
       mapImageDataUrl: "",
-      // defaults — user can change in proposal edit panel
-      constructionUnitPriceWan: 95,
       clientName: "",
-      smpRate: 126,
-      recRate: 72,
-      recWeight: 1,
       proposalDate: new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long" }),
     };
 

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { fetchProposalDefaults } from "@/lib/proposalDefaultsClient";
 import {
   ProposalData,
   loadProposalData,
@@ -48,6 +49,16 @@ const inputCls = "w-full bg-slate-700 text-white text-sm rounded px-2 py-1.5 out
 
 function EditSidebar({ data, onChange }: { data: ProposalData; onChange: (d: ProposalData) => void }) {
   const set = (patch: Partial<ProposalData>) => onChange({ ...data, ...patch });
+  const [applying, setApplying] = useState(false);
+  const applyCompanyDefaults = async () => {
+    if (!confirm("단가·발전 조건·회사 정보를 회사 기본값으로 되돌릴까요?")) return;
+    setApplying(true);
+    try {
+      set(await fetchProposalDefaults(true));
+    } finally {
+      setApplying(false);
+    }
+  };
   const blended = calcBlendedRate(data);
   const totalCost = calcConstructionCostWan(data);
 
@@ -87,7 +98,20 @@ function EditSidebar({ data, onChange }: { data: ProposalData; onChange: (d: Pro
       </Field>
 
       <hr className="border-slate-600 my-4" />
-      <p className="text-xs font-bold text-slate-300 mb-3 uppercase tracking-widest">수익 분석</p>
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-xs font-bold text-slate-300 uppercase tracking-widest">수익 분석</p>
+        <button
+          onClick={applyCompanyDefaults}
+          disabled={applying}
+          className="text-[11px] px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 disabled:opacity-50"
+          title="관리자 화면에서 정한 회사 기본 단가·조건·회사 정보로 되돌립니다"
+        >
+          {applying ? "불러오는 중…" : "회사 기본값으로"}
+        </button>
+      </div>
+      <p className="mb-3 text-[11px] leading-relaxed text-slate-400">
+        여기서 바꾼 값은 <b className="text-slate-200">이 제안서에만</b> 적용됩니다. 전 직원 공통 기본값은 관리자 화면에서 바꿉니다.
+      </p>
 
       <Field label="SMP 단가 (원/kWh)">
         <input className={inputCls} type="number" value={data.smpRate} onChange={e => set({ smpRate: +e.target.value })} />

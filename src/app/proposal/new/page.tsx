@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ProposalData, BLANK_PROPOSAL, saveProposalData, calcBlendedRate, calcConstructionCostWan } from "@/lib/proposalData";
+import { fetchProposalDefaults } from "@/lib/proposalDefaultsClient";
 
 const MODULE_PRESETS = [
   { label: "LONGI 660W",   wattage: 660 },
@@ -55,6 +56,23 @@ export default function NewProposalPage() {
     ...BLANK_PROPOSAL,
     proposalDate: new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long" }),
   });
+  // 회사 기본값(관리자 설정)을 불러와, 아직 손대지 않은 항목에만 채운다
+  useEffect(() => {
+    let alive = true;
+    fetchProposalDefaults(true).then(d => {
+      if (!alive) return;
+      setForm(f => {
+        const next = { ...f };
+        for (const k of Object.keys(d) as (keyof typeof d)[]) {
+          if (f[k] === BLANK_PROPOSAL[k]) (next as Record<string, unknown>)[k] = d[k];
+        }
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [imagePreview, setImagePreview] = useState<string>("");
   const [dragging, setDragging] = useState(false);
 

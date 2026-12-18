@@ -1,7 +1,7 @@
 // 부지 검토 자동 배치 결과 → 사업제안서(/proposal) 데이터
 // 제안서 화면은 새 탭에서 localStorage(PROPOSAL_LS_KEY)를 읽으므로, 데이터와 배치도 이미지를 먼저 저장한 뒤 연다.
 
-import { BLANK_PROPOSAL, DEFAULT_PROPOSAL, loadProposalData, saveProposalData, type ProposalData } from "@/lib/proposalData";
+import { BLANK_PROPOSAL, loadProposalData, saveProposalData, type ProposalData, type ProposalDefaults } from "@/lib/proposalData";
 import type { LayoutResult } from "./autoLayout";
 import { buildSheet } from "./sheet";
 import { sheetMapImage } from "./sheetOutput";
@@ -16,12 +16,14 @@ export interface ProposalSource {
   layout: LayoutResult;
   stationName: string;
   location: string;
+  /** 회사 기본값 (관리자 설정) */
+  defaults: ProposalDefaults;
 }
 
-export function proposalFromLayout({ parcels, neighbors, layout, stationName, location }: ProposalSource): ProposalData {
+export function proposalFromLayout({ parcels, neighbors, layout, stationName, location, defaults }: ProposalSource): ProposalData {
   const o = layout.options;
   const perBlock = o.rows * o.cols;
-  // 같은 부지로 다시 만들 때는 직전에 고친 단가·고객명 등 영업 조건을 이어받는다
+  // 같은 부지로 다시 만들 때는 그 현장에서 직전에 고친 단가·고객명 등을 이어받는다 (그 외에는 회사 기본값)
   const prev = loadProposalData();
   const keep =
     prev && prev.siteType === "land" && prev.location === location
@@ -45,7 +47,7 @@ export function proposalFromLayout({ parcels, neighbors, layout, stationName, lo
 
   return {
     ...BLANK_PROPOSAL,
-    ...(DEFAULT_PROPOSAL as Partial<ProposalData>),
+    ...defaults,
     proposalDate: new Date().toLocaleDateString("ko-KR", { year: "numeric", month: "long" }),
     projectName: stationName,
     location,

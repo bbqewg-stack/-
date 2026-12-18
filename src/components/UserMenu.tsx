@@ -53,7 +53,7 @@ export default function UserMenu() {
           </div>
           {me.role === "admin" && (
             <Link href="/admin" className="block px-4 py-2 text-[13px] hover:bg-slate-50" onClick={() => setOpen(false)}>
-              사용자 관리
+              관리자 설정 (사용자·제안서 기본값)
             </Link>
           )}
           <form action="/api/auth/logout" method="post">

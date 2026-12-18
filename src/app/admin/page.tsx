@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppHeader from "@/components/AppHeader";
+import ProposalDefaultsForm from "@/components/admin/ProposalDefaultsForm";
 
 interface AppUser {
   email: string;
@@ -99,7 +100,7 @@ export default function AdminPage() {
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
         precedence="default"
       />
-      <AppHeader title="사용자 관리" subtitle="Access Management" />
+      <AppHeader title="관리자 설정" subtitle="Administration" />
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-[1080px] mx-auto px-8 py-8">
@@ -242,6 +243,8 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+
+          <ProposalDefaultsForm />
         </div>
       </div>
     </div>
