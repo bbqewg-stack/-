@@ -1,0 +1,278 @@
+"use client";
+
+import { useState } from "react";
+import {
+  blockGeometry,
+  DEFAULT_LAYOUT_OPTIONS,
+  LAYOUT_MODULES,
+  pitchFor,
+  runAutoLayout,
+  TERRAIN_MODE_LABEL,
+  type LayoutOptions,
+  type LayoutResult,
+  type TerrainMode,
+} from "@/lib/siteReview/autoLayout";
+import type { ReviewParcel } from "@/lib/siteReview/types";
+
+export const LAYOUT_PANEL_W = 400;
+const NAVY = "#0b1b33";
+
+const fmt = (n: number, d = 0) => n.toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+const MODE_HELP: Record<TerrainMode, string> = {
+  plane: "구역마다 깎는 흙과 메우는 흙이 같아지는 평면으로 정지한다고 가정합니다. 계획면의 남북 경사로 줄 간격을 구역마다 하나로 정합니다.",
+  terrain: "토목 없이 원래 지형에 설치한다고 가정합니다. 줄마다 뒤쪽 지형의 역경사로 간격을 따로 계산합니다.",
+  flat: "경사를 무시한 평지 기준입니다. 비교용으로 쓰세요.",
+};
+
+interface Props {
+  parcels: ReviewParcel[];
+  result: LayoutResult | null;
+  onResult: (r: LayoutResult | null) => void;
+  onClose: () => void;
+  onExportDxf: () => void;
+}
+
+export default function LayoutPanel({ parcels, result, onResult, onClose, onExportDxf }: Props) {
+  const [o, setO] = useState<LayoutOptions>(result?.options ?? DEFAULT_LAYOUT_OPTIONS);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (p: Partial<LayoutOptions>) => setO(prev => ({ ...prev, ...p }));
+
+  const g = blockGeometry(o);
+  const [flatRaw, flatPitch] = pitchFor(o, 0);
+  const ready = parcels.some(p => p.status === "done" && p.geometry);
+  const stale = result && JSON.stringify(result.options) !== JSON.stringify(o);
+
+  const run = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      onResult(await runAutoLayout(parcels, o));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "배치 계산 실패");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="absolute top-3 bottom-3 right-[54px] z-[600] flex flex-col rounded-lg bg-white shadow-2xl ring-1 ring-black/10 overflow-hidden text-slate-700"
+      style={{ width: LAYOUT_PANEL_W }}
+    >
+      <div className="shrink-0 px-5 pt-4 pb-3.5 text-white" style={{ background: NAVY }}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-semibold tracking-[0.16em] text-sky-300/90">AUTO ARRAY LAYOUT</div>
+            <div className="text-[19px] font-bold mt-0.5 tracking-tight">규칙 자동 배치</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={onExportDxf}
+              disabled={!result?.blocks.length}
+              className="h-8 px-3 rounded-md bg-sky-500 hover:bg-sky-400 disabled:bg-white/10 disabled:text-slate-400 text-white text-[12.5px] font-semibold"
+              title="필지·안쪽선·블록·모듈을 TM 좌표 DXF로 저장합니다"
+            >
+              CAD(DXF)
+            </button>
+            <button onClick={onClose} className="w-8 h-8 -mr-1.5 rounded hover:bg-white/10 grid place-items-center text-slate-300" aria-label="닫기">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        </div>
+        {result && (
+          <div className="mt-3 grid grid-cols-3 gap-px rounded-md overflow-hidden bg-white/10 ring-1 ring-white/10">
+            <Stat label="설비 용량" value={fmt(result.kw, 2)} unit="kW" />
+            <Stat label="모듈" value={fmt(result.modules)} unit="장" />
+            <Stat label="블록(스트링)" value={fmt(result.blocks.length)} unit="개" />
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {/* 지형 처리 */}
+        <section className="px-5 py-4 border-b border-slate-200">
+          <Label>지형 처리</Label>
+          <div className="mt-2 grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-1">
+            {(["plane", "terrain", "flat"] as TerrainMode[]).map(m => (
+              <button
+                key={m}
+                onClick={() => set({ terrain: m })}
+                className={`h-8 rounded text-[12.5px] font-semibold ${o.terrain === m ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+              >
+                {TERRAIN_MODE_LABEL[m]}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-[11.5px] leading-relaxed text-slate-500">{MODE_HELP[o.terrain]}</p>
+        </section>
+
+        {/* 규칙 */}
+        <section className="px-5 py-4 border-b border-slate-200 space-y-2.5">
+          <Label>배치 규칙</Label>
+          <Row label="모듈">
+            <select
+              value={o.module.label}
+              onChange={e => set({ module: LAYOUT_MODULES.find(m => m.label === e.target.value) ?? o.module })}
+              className="h-7 rounded border border-slate-300 px-1.5 text-[12.5px] bg-white"
+            >
+              {LAYOUT_MODULES.map(m => (
+                <option key={m.label} value={m.label}>
+                  {m.label} ({m.length}×{m.width})
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row label="블록 구성" hint={`${fmt(g.W * 1000)} × ${fmt(g.L * 1000)}mm`}>
+            <span className="text-[12.5px] tabular-nums">
+              경사 <Num v={o.rows} onChange={v => set({ rows: v })} min={1} max={6} /> × 좌우 <Num v={o.cols} onChange={v => set({ cols: v })} min={1} max={30} /> ={" "}
+              <b>{o.rows * o.cols}장</b>
+            </span>
+          </Row>
+          <Row label="모듈 경사">
+            <Num v={o.tilt} onChange={v => set({ tilt: v })} min={0} max={40} unit="°" />
+          </Row>
+          <Row label="설계 태양 고도" hint="그림자 기준">
+            <Num v={o.sunAlt} onChange={v => set({ sunAlt: v })} min={10} max={60} unit="°" />
+          </Row>
+          <Row label="경계 안쪽 이격">
+            <Num v={o.inset} onChange={v => set({ inset: v })} min={0} max={50} step={0.5} unit="m" />
+          </Row>
+          <Row label="블록 좌우 간격">
+            <Num v={o.blockGap} onChange={v => set({ blockGap: v })} min={0} max={3000} step={50} unit="mm" />
+          </Row>
+          <Row label="간격 올림 단위">
+            <Num v={o.pitchStep} onChange={v => set({ pitchStep: v })} min={10} max={1000} step={10} unit="mm" />
+          </Row>
+          <Row label="배치 제외 역경사" hint="북쪽으로 내려가는 경사">
+            <Num v={o.reverseLimit} onChange={v => set({ reverseLimit: v })} min={1} max={45} unit="° 이상" />
+          </Row>
+          <div className="rounded bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-[11.5px] text-slate-600 leading-relaxed tabular-nums">
+            평지 기준 앞뒤 간격(남측 끝 기준): 투영 깊이 {fmt(g.d * 1000)} + 그림자 {fmt((flatRaw - g.d) * 1000)} = {fmt(flatRaw * 1000)}mm →{" "}
+            <b className="text-slate-900">{fmt(flatPitch * 1000)}mm</b>
+          </div>
+        </section>
+
+        <div className="px-5 py-4 border-b border-slate-200">
+          <button
+            onClick={run}
+            disabled={!ready || busy}
+            className="w-full h-10 rounded-md bg-[#0b1b33] text-white text-[13px] font-semibold hover:bg-[#13294b] disabled:bg-slate-300"
+          >
+            {busy ? "배치 계산 중…" : result ? (stale ? "바뀐 조건으로 다시 배치" : "다시 배치") : "자동 배치 실행"}
+          </button>
+          {!ready && <p className="mt-2 text-[12px] text-slate-500">필지 조회를 먼저 실행하세요.</p>}
+          {error && <p className="mt-2 text-[12px] text-rose-600">{error}</p>}
+        </div>
+
+        {/* 결과 */}
+        {result && (
+          <section className="px-5 py-4 space-y-3">
+            <Label>결과 · {TERRAIN_MODE_LABEL[result.options.terrain]}</Label>
+            {result.warnings.map(w => (
+              <div key={w} className="rounded bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-[12px] text-amber-800">
+                {w}
+              </div>
+            ))}
+            {result.zones.map(z => (
+              <div key={z.index} className="rounded-md ring-1 ring-slate-200 overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 flex items-baseline justify-between">
+                  <b className="text-[13px] text-slate-800">구역 {String.fromCharCode(65 + z.index)}</b>
+                  <span className="text-[12px] tabular-nums text-slate-600">
+                    {fmt(z.blocks)}블록 · {fmt(z.blocks * result.options.rows * result.options.cols)}장 · {z.rows}줄
+                  </span>
+                </div>
+                <dl className="px-3 py-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px] tabular-nums">
+                  <dt className="text-slate-500">배치 가능 면적</dt>
+                  <dd className="text-right">{fmt(z.area)}㎡</dd>
+                  <dt className="text-slate-500">앞뒤 간격</dt>
+                  <dd className="text-right font-semibold text-slate-900">
+                    {z.pitchMin === z.pitchMax ? `${fmt(z.pitchMin)}mm` : `${fmt(z.pitchMin)}~${fmt(z.pitchMax)}mm`}
+                  </dd>
+                  {z.planeNs !== undefined && (
+                    <>
+                      <dt className="text-slate-500">계획면 경사</dt>
+                      <dd className="text-right">
+                        {z.planeNs >= 0 ? `역경사 ${z.planeNs.toFixed(1)}°` : `남향 ${(-z.planeNs).toFixed(1)}°`} · 동서 {Math.abs(z.planeEw ?? 0).toFixed(1)}°
+                      </dd>
+                      <dt className="text-slate-500">절토 / 성토</dt>
+                      <dd className="text-right">
+                        {fmt(z.cut ?? 0)} / {fmt(z.fill ?? 0)}㎥
+                      </dd>
+                      <dt className="text-slate-500">최대 절토 / 성토 높이</dt>
+                      <dd className="text-right">
+                        {(z.maxCut ?? 0).toFixed(1)} / {(z.maxFill ?? 0).toFixed(1)}m
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            ))}
+            <div className="text-[11.5px] text-slate-500 leading-relaxed space-y-1">
+              {result.reverseArea > 0 && (
+                <p>
+                  <span className="inline-block w-3 h-2.5 rounded-sm bg-purple-500/70 align-middle mr-1" />
+                  역경사 {result.options.reverseLimit}° 이상 제외 {fmt(result.reverseArea)}㎡ (약 10m 범위 평균 경사 기준)
+                </p>
+              )}
+              <p>
+                표고: {result.precise ? "정밀 표고(1:5,000 등고선)" : "30m 지형자료"}
+                {result.demRes ? ` · 격자 약 ${result.demRes.toFixed(1)}m` : ""}. 절성토량은 계획면 가정에 따른 개략값입니다.
+              </p>
+              <p>모듈 각도는 기둥 길이로 수평 기준 {result.options.tilt}°를 유지하고, 블록 앞쪽 높이는 지면 기준으로 같다고 가정했습니다.</p>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, unit }: { label: string; value: string; unit: string }) {
+  return (
+    <div className="bg-[#0b1b33] px-3 py-2">
+      <div className="text-[10.5px] text-slate-400">{label}</div>
+      <div className="text-[17px] font-bold tabular-nums leading-tight">
+        {value}
+        <span className="text-[11px] font-medium text-slate-400 ml-0.5">{unit}</span>
+      </div>
+    </div>
+  );
+}
+
+function Label({ children }: { children: React.ReactNode }) {
+  return <div className="text-[12px] font-bold text-slate-800 tracking-tight">{children}</div>;
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 min-h-7">
+      <div className="text-[12.5px] text-slate-600">
+        {label}
+        {hint && <span className="ml-1.5 text-[11px] text-slate-400">{hint}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Num({ v, onChange, min, max, step = 1, unit }: { v: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        type="number"
+        value={v}
+        min={min}
+        max={max}
+        step={step}
+        onChange={e => {
+          const n = Number(e.target.value);
+          if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
+        }}
+        className="w-16 h-7 rounded border border-slate-300 px-1.5 text-right text-[12.5px] tabular-nums focus:outline-none focus:border-sky-500"
+      />
+      {unit && <span className="text-[12px] text-slate-500">{unit}</span>}
+    </span>
+  );
+}

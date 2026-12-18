@@ -7,6 +7,7 @@ import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { ELEVATION_SOURCE, getElevation } from "@/lib/siteReview/elevation";
 import type { MapOverlay, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { BUILDING_KIND_LABEL, type Setback, type SetbackBuilding } from "@/lib/siteReview/setback";
+import { layoutModules, type LayoutResult } from "@/lib/siteReview/autoLayout";
 
 export type MeasureMode = "none" | "distance" | "elevation";
 
@@ -34,6 +35,8 @@ interface Props {
   overlays?: MapOverlay[];
   /** 마우스 위치의 오버레이 값 (HTML) — 없으면 툴팁 없음 */
   probe?: (lng: number, lat: number) => string | null;
+  /** 규칙 자동 배치 결과 (안쪽선·블록) */
+  layout?: LayoutResult | null;
 }
 
 interface Profile {
@@ -63,7 +66,7 @@ function shortJibun(label: string) {
 export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m.toFixed(1)} m`);
 
 const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReviewMap(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [], overlays = [], probe },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, measureMode, setback = null, buildings = [], overlays = [], probe, layout = null },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -76,6 +79,9 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   const measureLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const setbackLayerRef = useRef<Leaflet.LayerGroup | null>(null);
   const overlayLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const layoutLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const overlaysRef = useRef(overlays);
   overlaysRef.current = overlays;
   const probeRef = useRef(probe);
@@ -233,6 +239,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       neighborLayerRef.current = L.layerGroup().addTo(map);
       neighborLabelRef.current = L.layerGroup().addTo(map);
       setbackLayerRef.current = L.layerGroup().addTo(map);
+      layoutLayerRef.current = L.layerGroup().addTo(map);
       targetLayerRef.current = L.layerGroup().addTo(map);
       targetLabelRef.current = L.layerGroup().addTo(map);
       measureLayerRef.current = L.layerGroup().addTo(map);
@@ -285,6 +292,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       pendingRender.current();
       renderSetback();
       renderOverlays();
+      renderLayout();
     });
 
     const onKey = (e: KeyboardEvent) => {
@@ -445,6 +453,39 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       icon: L.divIcon({ className: "sr-setback-label", html: `<span>부지 경계 +${setback.distance}m</span>`, iconSize: [0, 0] }),
     }).addTo(layer);
   }
+
+  // ── 규칙 자동 배치 (모듈 칸을 캔버스로 — 수천 장도 가볍게) ──
+  function renderLayout() {
+    const L = LRef.current, layer = layoutLayerRef.current;
+    if (!L || !layer) return;
+    layer.clearLayers();
+    const r = layoutRef.current;
+    if (!r) return;
+    const renderer = L.canvas({ padding: 0.3 });
+    if (r.insetArea) {
+      L.geoJSON(r.insetArea as GeoJSON.Feature, {
+        interactive: false,
+        style: { color: "#ef4444", weight: 1.8, dashArray: "6 4", fill: false },
+      }).addTo(layer);
+    }
+    for (const b of r.blocks) {
+      for (const m of layoutModules(b, r.options)) {
+        L.polygon(m.map(([lng, lat]) => [lat, lng] as [number, number]), {
+          renderer,
+          interactive: false,
+          color: "#e2e8f0",
+          weight: 0.6,
+          fillColor: "#1d4ed8",
+          fillOpacity: 0.85,
+        }).addTo(layer);
+      }
+    }
+  }
+
+  useEffect(() => {
+    renderLayout();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
 
   // ── 경사도·음영 이미지 ──
   function renderOverlays() {

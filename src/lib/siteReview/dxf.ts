@@ -5,6 +5,7 @@
 import { toTm, zoneForLon, type TmZone } from "./tm";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "./types";
 import type { Setback, SetbackBuilding } from "./setback";
+import { layoutModules, TERRAIN_MODE_LABEL, type LayoutResult } from "./autoLayout";
 
 type Ring = [number, number][];
 
@@ -19,6 +20,10 @@ const LAYERS = [
   { name: "SETBACK", color: 30, desc: "부지경계 이격거리" },
   { name: "BLDG_HOUSE", color: 1, desc: "주택(건축물대장)" },
   { name: "BLDG_OTHER", color: 40, desc: "기타 건물" },
+  { name: "PV_INSET", color: 1, desc: "배치 한계선(경계 안쪽)" },
+  { name: "PV_BLOCK", color: 5, desc: "모듈 블록" },
+  { name: "PV_MODULE", color: 4, desc: "모듈" },
+  { name: "PV_NOTE", color: 2, desc: "배치 정보" },
   { name: "INFO", color: 7, desc: "도면 정보" },
 ];
 
@@ -117,7 +122,7 @@ export interface DxfResult {
   neighborCount: number;
 }
 
-export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200, setback: Setback | null = null, buildings: SetbackBuilding[] = []): DxfResult {
+export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], title: string, bufferM = 200, setback: Setback | null = null, buildings: SetbackBuilding[] = [], layout: LayoutResult | null = null): DxfResult {
   const targets = parcels.filter(p => p.status === "done" && p.geometry && p.verdict);
   const lons = targets.flatMap(p => rings(p.geometry!).flatMap(r => r.map(c => c[0])));
   const zone = zoneForLon(lons.reduce((s, v) => s + v, 0) / Math.max(1, lons.length));
@@ -244,6 +249,23 @@ export function buildDxf(parcels: ReviewParcel[], neighbors: NeighborParcel[], t
         text(x, y, 1.5, `주택 ${Math.round(b.distance)}m`, layer);
       }
     }
+  }
+
+  // 규칙 자동 배치
+  if (layout) {
+    if (layout.insetArea) rings(layout.insetArea.geometry as GeoGeometry).map(proj).forEach(r => polyline(r, "PV_INSET"));
+    const { cols, rows } = layout.options;
+    for (const b of layout.blocks) {
+      polyline(proj(b.ring), "PV_BLOCK");
+      for (const m of layoutModules(b, layout.options)) polyline(proj(m), "PV_MODULE");
+    }
+    const o = layout.options;
+    const note = [
+      `규칙 자동 배치 · ${o.module.label} · ${layout.modules.toLocaleString()}장 · ${layout.kw.toLocaleString(undefined, { maximumFractionDigits: 2 })}kW · 블록 ${layout.blocks.length}개(${rows}×${cols}=${rows * cols}장)`,
+      `경사 ${o.tilt}° · 설계 태양고도 ${o.sunAlt}° · 경계 안쪽 ${o.inset}m · 블록 좌우 ${o.blockGap}mm · 역경사 ${o.reverseLimit}° 이상 제외 · 지형: ${TERRAIN_MODE_LABEL[o.terrain]}`,
+      ...layout.zones.map(z => `구역 ${String.fromCharCode(65 + z.index)}: ${z.blocks}블록 ${z.rows}줄, 앞뒤 간격 ${z.pitchMin === z.pitchMax ? z.pitchMin : `${z.pitchMin}~${z.pitchMax}`}mm${z.planeNs !== undefined ? `, 계획면 남북 ${z.planeNs.toFixed(1)}°(+역경사), 절토 ${Math.round(z.cut ?? 0)}㎥/성토 ${Math.round(z.fill ?? 0)}㎥` : ""}`),
+    ];
+    note.forEach((s2, i) => text(minx, miny - 8 - i * 5, 3, s2, "PV_NOTE", false));
   }
 
   // 도면 정보 (좌측 상단 바깥)

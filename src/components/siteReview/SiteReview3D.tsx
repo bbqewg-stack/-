@@ -8,6 +8,7 @@ import { VERDICT_STYLE } from "@/lib/siteReview/regulations";
 import { getElevation } from "@/lib/siteReview/elevation";
 import type { GeoGeometry, MapOverlay, NeighborParcel, ReviewParcel } from "@/lib/siteReview/types";
 import { createSunRaysLayer, type SunRaysData } from "./sunRaysLayer";
+import { layoutModules, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { Setback, SetbackBuilding } from "@/lib/siteReview/setback";
 
 export interface SiteReview3DHandle {
@@ -44,6 +45,8 @@ interface Props {
   overlays?: MapOverlay[];
   /** 마우스 위치의 오버레이 값 (HTML) — 없으면 툴팁 없음 */
   probe?: (lng: number, lat: number) => string | null;
+  /** 규칙 자동 배치 결과 */
+  layout?: LayoutResult | null;
 }
 
 const PITCH = 62;
@@ -64,7 +67,7 @@ function geomBox(g: GeoGeometry, box: Box = [Infinity, Infinity, -Infinity, -Inf
 }
 
 const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D(
-  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [], overlays = [], probe },
+  { parcels, neighbors, showNeighbors, selectedId, onSelect, exaggeration, sunRays = null, picking = false, onPick, focusPoint = null, setback = null, buildings = [], overlays = [], probe, layout = null },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -87,8 +90,8 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   focusRef.current = focusPoint;
   const sunDataRef = useRef(sunRays);
   sunDataRef.current = sunRays;
-  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays });
-  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays };
+  const dataRef = useRef({ parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays, layout });
+  dataRef.current = { parcels, neighbors, showNeighbors, selectedId, exaggeration, setback, buildings, overlays, layout };
   const overlayIds = useRef<string[]>([]);
   const probeRef = useRef(probe);
   probeRef.current = probe;
@@ -113,8 +116,23 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   const syncData = () => {
     const map = mapRef.current, ml = mlRef.current;
     if (!map || !ml || !readyRef.current) return;
-    const { parcels, neighbors, showNeighbors, selectedId, setback, buildings } = dataRef.current;
+    const { parcels, neighbors, showNeighbors, selectedId, setback, buildings, layout } = dataRef.current;
     const empty = { type: "FeatureCollection" as const, features: [] };
+    (map.getSource("layout") as ML.GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: layout
+        ? [
+            ...(layout.insetArea ? [{ ...(layout.insetArea as GeoJSON.Feature), properties: { kind: "inset" } }] : []),
+            ...layout.blocks.flatMap(b =>
+              layoutModules(b, layout.options).map(m => ({
+                type: "Feature" as const,
+                properties: { kind: "module" },
+                geometry: { type: "Polygon" as const, coordinates: [[...m, m[0]]] },
+              })),
+            ),
+          ]
+        : [],
+    });
     (map.getSource("setback") as ML.GeoJSONSource).setData(
       setback ? { type: "FeatureCollection", features: [setback.zone as GeoJSON.Feature] } : empty,
     );
@@ -232,6 +250,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
             neighbors: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
             setback: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
             buildings: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+            layout: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
           },
           layers: [
             { id: "sat", type: "raster", source: "sat" },
@@ -244,6 +263,20 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
               paint: { "line-color": "#ffffff", "line-opacity": 0.55, "line-width": 0.8 },
             },
             { id: "setback-fill", type: "fill", source: "setback", paint: { "fill-color": "#f97316", "fill-opacity": 0.08 } },
+            {
+              id: "layout-modules",
+              type: "fill",
+              source: "layout",
+              filter: ["==", ["get", "kind"], "module"],
+              paint: { "fill-color": "#1d4ed8", "fill-opacity": 0.9, "fill-outline-color": "#e2e8f0" },
+            },
+            {
+              id: "layout-inset",
+              type: "line",
+              source: "layout",
+              filter: ["==", ["get", "kind"], "inset"],
+              paint: { "line-color": "#ef4444", "line-width": 1.8, "line-dasharray": [3, 2] },
+            },
             {
               id: "setback-line",
               type: "line",
@@ -413,7 +446,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
   useEffect(() => {
     syncData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parcels, neighbors, showNeighbors, selectedId, setback, buildings]);
+  }, [parcels, neighbors, showNeighbors, selectedId, setback, buildings, layout]);
 
   useEffect(() => {
     syncOverlays();

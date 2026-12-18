@@ -6,6 +6,8 @@ import SiteReviewMap, { type MeasureMode, SiteReviewMapHandle } from "@/componen
 import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/SiteReview3D";
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
+import LayoutPanel from "@/components/siteReview/LayoutPanel";
+import type { LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
@@ -234,7 +236,14 @@ export default function SiteReviewPage() {
   }, [shadeInfo]);
   // 지번 글자 표시 (넓게 볼 때 경계선이 가려지지 않게 끌 수 있음)
   const [showLabels, setShowLabels] = useState(true);
-  const overlays = solarOverlays.length ? solarOverlays : slopeOverlays;
+  // ── 규칙 자동 배치 ──
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [layoutResult, setLayoutResult] = useState<LayoutResult | null>(null);
+  const baseOverlays = solarOverlays.length ? solarOverlays : slopeOverlays;
+  const overlays = useMemo(
+    () => (layoutOpen && layoutResult?.overlay ? [...baseOverlays, layoutResult.overlay] : baseOverlays),
+    [baseOverlays, layoutOpen, layoutResult],
+  );
   const siteParcels = useMemo(() => (running ? [] : parcels.filter(p => p.status === "done" && p.geometry)), [running, parcels]);
   // 수목 적용 위치: 주변 필지 중 임야 (주변 필지를 다 불러온 뒤)
   const forest = useMemo(
@@ -309,6 +318,7 @@ export default function SiteReviewPage() {
     setFilter("전체");
     setNeighbors([]);
     setNeighborState("idle");
+    setLayoutResult(null);
     setParcels(list);
 
     const results = new Map<string, ReviewParcel>();
@@ -389,10 +399,24 @@ export default function SiteReviewPage() {
     if (solarOpen) return closeSolar();
     setMeasureMode("none");
     setView3d(true);
+    setLayoutOpen(false);
+    setLayoutResult(null);
     setSolarOpen(true);
     setTableOpen(false); // 분석 패널이 들어갈 수 있게 지도를 크게
     setSolarPoint(null);
     setSolarPicking(!defaultSolarPoint);
+  };
+
+  const toggleLayout = () => {
+    if (layoutOpen) {
+      setLayoutOpen(false);
+      setLayoutResult(null);
+      return;
+    }
+    if (solarOpen) closeSolar();
+    setMeasureMode("none");
+    setTableOpen(false);
+    setLayoutOpen(true);
   };
 
   const closeSolar = () => {
@@ -462,7 +486,7 @@ export default function SiteReviewPage() {
 
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
-    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings);
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings, layoutResult);
     const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
     const a = document.createElement("a");
     a.href = url;
@@ -674,6 +698,7 @@ export default function SiteReviewPage() {
               setback={setback}
               buildings={buildings}
               overlays={overlays}
+              layout={layoutResult}
               probe={probe}
             />
             {view3d && (
@@ -693,13 +718,14 @@ export default function SiteReviewPage() {
                   setback={setback}
                   buildings={buildings}
                   overlays={overlays}
+                  layout={layoutResult}
                   probe={probe}
                 />
               </div>
             )}
 
             {/* 지도 툴바 */}
-            <div className={`absolute top-4 left-4 z-[500] flex flex-wrap gap-2 ${solarOpen ? "right-[560px]" : "right-16"}`}>
+            <div className={`absolute top-4 left-4 z-[500] flex flex-wrap gap-2 ${solarOpen ? "right-[560px]" : layoutOpen ? "right-[480px]" : "right-16"}`}>
               <MapButton onClick={() => (view3d ? map3dRef.current : mapRef.current)?.fitAll()} disabled={!stats.done}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
                   <circle cx="12" cy="12" r="7" />
@@ -756,6 +782,15 @@ export default function SiteReviewPage() {
                   <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
                 </svg>
                 일조 분석
+              </MapButton>
+              <MapButton onClick={toggleLayout} active={layoutOpen} disabled={!stats.done}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <rect x="3" y="4" width="8" height="5" />
+                  <rect x="13" y="4" width="8" height="5" />
+                  <rect x="3" y="14" width="8" height="5" />
+                  <rect x="13" y="14" width="8" height="5" />
+                </svg>
+                자동 배치
               </MapButton>
               <div
                 className={`h-8 flex items-center rounded-md shadow-lg ring-1 text-[12px] font-medium overflow-hidden ${
@@ -940,6 +975,16 @@ export default function SiteReviewPage() {
                 </>
               )}
             </div>
+
+            {layoutOpen && (
+              <LayoutPanel
+                parcels={siteParcels}
+                result={layoutResult}
+                onResult={setLayoutResult}
+                onClose={toggleLayout}
+                onExportDxf={exportDxf}
+              />
+            )}
 
             {/* 선택 필지 상세 */}
             {solarOpen && (
