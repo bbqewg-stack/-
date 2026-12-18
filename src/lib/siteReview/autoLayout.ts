@@ -6,7 +6,13 @@
 //  3. 모듈 경사 10°, 설계 태양 고도 23° 에서 앞줄 그림자가 뒷줄에 닿지 않는 간격
 //  4. 앞뒤 간격(남측 끝 기준 피치)은 100mm 단위로 올림, 블록 좌우 간격 100mm
 //  5. 정남향, 줄마다 땅 모양에 맞춰 좌우 위치 조정
-//  6. 원지형의 남북 역경사(북쪽으로 내려가는 경사) 10° 이상인 곳은 배치 제외
+//  6. 원지형의 남북 역경사(북쪽으로 내려가는 경사) 10° 이상인 곳은 배치 제외 (평지 가정에서는 적용 안 함)
+//
+// 배치 제외 조건 (켜고 끄기)
+//  - 역경사 ≥ 기준°  : 계획면·원지형에서만 (평지 가정은 경사를 무시하므로)
+//  - 급경사 ≥ 기준°  : 경사 크기(방향 무관) — 개발행위·산지전용 경사 기준 검토용, 모든 지형 처리에 적용
+//  - 음영 손실 ≥ 기준% : 일조 분석의 부지 음영 지도(연간 손실)가 있을 때
+//  - 지목 도로·구거·하천·제방·유지 필지, 사용자가 고른 필지
 //
 // 지형 처리 (토목 가정)
 //  - flat   : 평지 가정 (경사 보정 없음)
@@ -20,6 +26,7 @@ import { featureCollection, feature } from "@turf/helpers";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 import { geometriesBox, gridBounds, lngLatToPx, loadDemGrid, polygonMask, rgbaToDataUrl, type DemGrid } from "./demGrid";
 import type { GeoGeometry, MapOverlay, ReviewParcel } from "./types";
+import { shadeAt, type ShadeMap } from "./shadeMap";
 import { toTm, zoneForLon } from "./tm";
 
 const RAD = Math.PI / 180;
@@ -70,6 +77,18 @@ export interface LayoutOptions {
   /** 배치 제외 역경사(°) */
   reverseLimit: number;
   terrain: TerrainMode;
+  /** 역경사 제외 (계획면·원지형에서만 적용) */
+  reverseOn: boolean;
+  /** 급경사(경사 크기) 제외 */
+  steepOn: boolean;
+  steepLimit: number;
+  /** 음영 손실 제외 (%) — 부지 음영 지도가 있어야 적용 */
+  shadeOn: boolean;
+  shadeLimit: number;
+  /** 지목 도로·구거·하천·제방·유지 필지 제외 */
+  waterOn: boolean;
+  /** 배치에서 뺄 필지 (parcelKey) */
+  excluded: string[];
 }
 
 export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
@@ -84,7 +103,45 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
   pitchStep: 100,
   reverseLimit: 10,
   terrain: "plane",
+  reverseOn: true,
+  steepOn: false,
+  steepLimit: 15,
+  shadeOn: false,
+  shadeLimit: 8,
+  waterOn: false,
+  excluded: [],
 };
+
+/** 예전에 저장된 조건(항목 일부 없음)도 현재 기본값으로 채워 쓴다 */
+export function normalizeLayoutOptions(o: Partial<LayoutOptions> | null | undefined): LayoutOptions {
+  return { ...DEFAULT_LAYOUT_OPTIONS, ...(o ?? {}), excluded: Array.isArray(o?.excluded) ? o.excluded : [] };
+}
+
+/** 켜진 제외 조건 요약 (도면 주석·목록 표시용) */
+export function layoutExclusionText(o: LayoutOptions): string {
+  const n = normalizeLayoutOptions(o);
+  return [
+    n.reverseOn && n.terrain !== "flat" ? `역경사 ${n.reverseLimit}° 이상` : "",
+    n.steepOn ? `경사 ${n.steepLimit}° 이상` : "",
+    n.shadeOn ? `음영 손실 ${n.shadeLimit}% 이상` : "",
+    n.waterOn ? "도로·구거·하천 지목" : "",
+    n.excluded.length ? `지정 필지 ${n.excluded.length}곳` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** 필지 식별 (저장·재조회 후에도 같은 값) */
+export const parcelKey = (p: Pick<ReviewParcel, "region" | "jibun">) => `${p.region} ${p.jibun}`.trim();
+
+/** 공공 수리·교통 지목 (배치 제외 옵션 대상) */
+export const WATER_JIMOK = /도로|구거|하천|제방|유지|철도/;
+
+export const EXCLUDE_COLORS = {
+  reverse: "#a855f7",
+  steep: "#ea580c",
+  shade: "#475569",
+} as const;
 
 /** 블록 치수 (m) */
 export function blockGeometry(o: LayoutOptions) {
@@ -143,7 +200,9 @@ export interface LayoutResult {
   insetArea: Feature<Polygon | MultiPolygon> | null;
   /** 역경사 제외 면적(㎡, 안쪽선 안) */
   reverseArea: number;
-  /** 역경사 제외 표시 이미지 */
+  /** 조건별 제외 면적(㎡, 안쪽선 안 — 겹치면 앞 조건에 셈)과 제외 필지 */
+  excluded: { reverse: number; steep: number; shade: number; parcels: string[] };
+  /** 제외 구역 표시 이미지 */
   overlay: MapOverlay | null;
   precise: boolean;
   demRes: number;
@@ -250,6 +309,8 @@ interface Terrain {
   grid: DemGrid;
   /** 픽셀별 역경사(°, 북쪽으로 내려가면 +), NaN = 자료 없음 */
   beta: Float32Array;
+  /** 픽셀별 경사 크기(°, 방향 무관) */
+  slope: Float32Array;
   /** 지역 좌표(m) → 픽셀 인덱스 (범위 밖 -1) */
   index: (x: number, y: number) => number;
   /** 픽셀 → 지역 좌표(m) */
@@ -261,16 +322,23 @@ function buildTerrain(grid: DemGrid, lng0: number, lat0: number): Terrain {
   // 약 10m 창으로 평활 (작은 둔덕·자료 잡음 무시)
   const n = Math.max(1, Math.round(5 / res));
   const beta = new Float32Array(w * h).fill(NaN);
+  const slope = new Float32Array(w * h).fill(NaN);
   for (let y = n; y < h - n; y++)
     for (let x = n; x < w - n; x++) {
-      let zs = 0, zn = 0, k = 0;
-      for (let dx = -n; dx <= n; dx++) {
-        zs += data[(y + n) * w + x + dx]; // 픽셀 y 가 클수록 남쪽
-        zn += data[(y - n) * w + x + dx];
+      let zs = 0, zn = 0, ze = 0, zw = 0, k = 0;
+      for (let t = -n; t <= n; t++) {
+        zs += data[(y + n) * w + x + t]; // 픽셀 y 가 클수록 남쪽
+        zn += data[(y - n) * w + x + t];
+        ze += data[(y + t) * w + x + n];
+        zw += data[(y + t) * w + x - n];
         k++;
       }
-      const b = Math.atan((zs - zn) / k / (2 * n * res)) * DEG;
+      const gns = (zs - zn) / k / (2 * n * res);
+      const gew = (ze - zw) / k / (2 * n * res);
+      const b = Math.atan(gns) * DEG;
       if (Number.isFinite(b)) beta[y * w + x] = b;
+      const sl = Math.atan(Math.hypot(gns, gew)) * DEG;
+      if (Number.isFinite(sl)) slope[y * w + x] = sl;
     }
   const [cx, cy] = lngLatToPx(grid.z, lng0, lat0);
   const index = (x: number, y: number) => {
@@ -281,7 +349,7 @@ function buildTerrain(grid: DemGrid, lng0: number, lat0: number): Terrain {
     const px = (i % w) + 0.5 + grid.x0, py = Math.floor(i / w) + 0.5 + grid.y0;
     return [(px - cx) * res, -(py - cy) * res];
   };
-  return { grid, beta, index, center };
+  return { grid, beta, slope, index, center };
 }
 
 /** 최소제곱 평면 z = a + b·x + c·y (3×3 정규방정식) */
@@ -304,17 +372,31 @@ function fitPlane(pts: { x: number; y: number; z: number }[]) {
   return { a, b, c };
 }
 
-export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): Promise<LayoutResult> {
+export interface LayoutContext {
+  /** 일조 분석의 부지 음영 지도 (음영 제외용) */
+  shade?: ShadeMap | null;
+}
+
+export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions, ctx: LayoutContext = {}): Promise<LayoutResult> {
+  const o = normalizeLayoutOptions(opts);
   const warnings: string[] = [];
+  const excludedParcels: string[] = [];
   const empty = (msg: string): LayoutResult => ({
-    options: o, blocks: [], zones: [], modules: 0, kw: 0, insetArea: null, reverseArea: 0, overlay: null, precise: false, demRes: 0, warnings: [msg],
+    options: o, blocks: [], zones: [], modules: 0, kw: 0, insetArea: null, reverseArea: 0,
+    excluded: { reverse: 0, steep: 0, shade: 0, parcels: excludedParcels }, overlay: null, precise: false, demRes: 0, warnings: [msg],
   });
 
-  // 1) 외곽 경계 → 안쪽선
-  const polys = parcels
-    .filter(p => p.status === "done" && p.geometry)
-    .map(p => feature(p.geometry as Polygon | MultiPolygon));
-  if (!polys.length) return empty("조회된 필지가 없습니다");
+  // 1) 외곽 경계(제외 필지 뺀 나머지) → 안쪽선
+  const done = parcels.filter(p => p.status === "done" && p.geometry);
+  const excludedSet = new Set(o.excluded);
+  const used = done.filter(p => {
+    const out = excludedSet.has(parcelKey(p)) || (o.waterOn && WATER_JIMOK.test(p.landChar?.jimok ?? ""));
+    if (out) excludedParcels.push(parcelKey(p));
+    return !out;
+  });
+  if (!done.length) return empty("조회된 필지가 없습니다");
+  if (!used.length) return empty("배치할 필지가 없습니다 — 모든 필지가 제외되었습니다");
+  const polys = used.map(p => feature(p.geometry as Polygon | MultiPolygon));
   let outline: Feature<Polygon | MultiPolygon> | null;
   try {
     outline = polys.length === 1 ? polys[0] : (union(featureCollection(polys)) as Feature<Polygon | MultiPolygon> | null);
@@ -329,8 +411,11 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
   const lng0 = (box[0] + box[2]) / 2, lat0 = (box[1] + box[3]) / 2;
   const frame = localFrame(lng0, lat0);
 
-  // 2) 표고
-  const needDem = o.terrain !== "flat" || o.reverseLimit < 90;
+  // 2) 표고 — 평지 가정은 역경사를 보지 않음
+  const useReverse = o.reverseOn && o.terrain !== "flat";
+  const shade = o.shadeOn ? (ctx.shade ?? null) : null;
+  if (o.shadeOn && !shade) warnings.push("음영 지도가 없어 음영 제외는 적용하지 않았습니다 — 일조 분석에서 부지 음영 지도를 먼저 계산하세요");
+  const needDem = o.terrain !== "flat" || useReverse || o.steepOn || !!shade;
   let terrain: Terrain | null = null;
   if (needDem) {
     try {
@@ -347,9 +432,27 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
     const i = terrain.index(...frame.uvToXy(u, v));
     return i < 0 ? NaN : terrain.beta[i];
   };
-  const blocked = (x: number, y: number) => {
-    const b = betaAt(x, y);
-    return Number.isFinite(b) && b >= o.reverseLimit;
+  // 칸별 제외 사유: 0 없음, 1 역경사, 2 급경사, 3 음영 (앞 조건 우선)
+  const shadeLossAtLngLat = (lng: number, lat: number) => (shade ? shadeAt(shade, lng, lat)?.loss ?? NaN : NaN);
+  let reason: Uint8Array | null = null;
+  if (terrain) {
+    const t = terrain;
+    reason = new Uint8Array(t.grid.w * t.grid.h);
+    for (let i = 0; i < reason.length; i++) {
+      if (useReverse && t.beta[i] >= o.reverseLimit) reason[i] = 1;
+      else if (o.steepOn && t.slope[i] >= o.steepLimit) reason[i] = 2;
+      else if (shade) {
+        const [lng, lat] = frame.from(...frame.xyToUv(...t.center(i)));
+        if (shadeLossAtLngLat(lng, lat) >= o.shadeLimit / 100) reason[i] = 3;
+      }
+    }
+  }
+  const blocked = (u: number, v: number) => {
+    if (reason && terrain) {
+      const i = terrain.index(...frame.uvToXy(u, v));
+      return i >= 0 && reason[i] > 0;
+    }
+    return !!shade && shadeLossAtLngLat(...frame.from(u, v)) >= o.shadeLimit / 100;
   };
 
   const { W, d } = blockGeometry(o);
@@ -357,23 +460,28 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
   const blocks: LayoutBlock[] = [];
   const zones: LayoutZone[] = [];
 
-  // 역경사 제외 면적·이미지 (안쪽선 안)
-  let reverseArea = 0;
+  // 제외 구역 면적·이미지 (안쪽선 안)
+  const areaBy = [0, 0, 0, 0];
   let overlay: MapOverlay | null = null;
   const insetMask = terrain ? polygonMask(terrain.grid, [insetArea.geometry as GeoGeometry]) : null;
-  if (terrain && insetMask) {
+  if (terrain && insetMask && reason) {
     const { w, h, res } = terrain.grid;
     const rgba = new Uint8ClampedArray(w * h * 4);
+    const rgb = [null, EXCLUDE_COLORS.reverse, EXCLUDE_COLORS.steep, EXCLUDE_COLORS.shade].map(c =>
+      c ? [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)] : null,
+    );
     let any = false;
     for (let i = 0; i < w * h; i++) {
-      const b = terrain.beta[i];
-      if (!insetMask[i] || !(b >= o.reverseLimit)) continue;
-      reverseArea += res * res;
-      rgba[i * 4] = 168; rgba[i * 4 + 1] = 85; rgba[i * 4 + 2] = 247; rgba[i * 4 + 3] = 150;
+      const r = reason[i];
+      if (!insetMask[i] || !r) continue;
+      areaBy[r] += res * res;
+      const [cr, cg, cb] = rgb[r]!;
+      rgba[i * 4] = cr; rgba[i * 4 + 1] = cg; rgba[i * 4 + 2] = cb; rgba[i * 4 + 3] = 150;
       any = true;
     }
-    if (any) overlay = { id: "layout-reverse", url: rgbaToDataUrl(w, h, rgba), bounds: gridBounds(terrain.grid), opacity: 0.85 };
+    if (any) overlay = { id: "layout-exclude", url: rgbaToDataUrl(w, h, rgba), bounds: gridBounds(terrain.grid), opacity: 0.85 };
   }
+  const reverseArea = areaBy[1];
 
   // 3) 구역(안쪽선의 떨어진 덩어리)마다 배치
   const zonePolys = polygonsOf(insetArea);
@@ -393,8 +501,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
       for (let i = 0; i < mask.length; i++) {
         if (!mask[i]) continue;
         const z = terrain.grid.data[i];
-        const b = terrain.beta[i];
-        if (!Number.isFinite(z) || b >= o.reverseLimit) continue; // 제외 구역은 정지하지 않음
+        if (!Number.isFinite(z) || (reason && reason[i])) continue; // 제외 구역은 정지하지 않음
         const [x, y] = frame.xyToUv(...terrain.center(i));
         pts.push({ x, y, z });
       }
@@ -452,7 +559,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
           if (Number.isFinite(b)) worst = Math.max(worst, b);
         }
       if (worst === -90) worst = 0;
-      return pitchFor(o, Math.min(worst, o.reverseLimit))[1];
+      return pitchFor(o, useReverse ? Math.min(worst, o.reverseLimit) : worst)[1];
     };
 
     // 남북 시작 위치를 0.5m 간격으로 바꿔 보며 가장 많이 들어가는 배치 선택
@@ -496,7 +603,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
     zones.push(zone);
   }
 
-  if (mode === "plane" && zones.some(z => (z.planeNs ?? 0) >= o.reverseLimit)) {
+  if (useReverse && mode === "plane" && zones.some(z => (z.planeNs ?? 0) >= o.reverseLimit)) {
     warnings.push("계획면 자체가 기준 이상 역경사인 구역이 있습니다 — 토목 계획 재검토 필요");
   }
   const modules = blocks.length * o.cols * o.rows;
@@ -508,6 +615,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], o: LayoutOptions): 
     kw: (modules * o.module.watt) / 1000,
     insetArea,
     reverseArea,
+    excluded: { reverse: areaBy[1], steep: areaBy[2], shade: areaBy[3], parcels: excludedParcels },
     overlay,
     precise: terrain?.grid.precise ?? false,
     demRes: terrain?.grid.res ?? 0,

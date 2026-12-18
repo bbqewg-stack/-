@@ -3,15 +3,19 @@
 import { useState } from "react";
 import {
   blockGeometry,
+  EXCLUDE_COLORS,
   LAYOUT_MODULES,
+  parcelKey,
   pitchFor,
   runAutoLayout,
   TERRAIN_MODE_LABEL,
+  WATER_JIMOK,
   type LayoutOptions,
   type LayoutResult,
   type TerrainMode,
 } from "@/lib/siteReview/autoLayout";
 import type { ReviewParcel } from "@/lib/siteReview/types";
+import type { ShadeMap } from "@/lib/siteReview/shadeMap";
 
 export const LAYOUT_PANEL_W = 400;
 const NAVY = "#0b1b33";
@@ -37,13 +41,17 @@ interface Props {
   /** 산출물 — 결과가 현재 조건과 같을 때만 활성 */
   onExportSheet: () => void;
   onProposal: () => void;
+  /** 일조 분석에서 계산한 부지 음영 지도 (음영 제외용, 없으면 null) */
+  shade: ShadeMap | null;
 }
 
-export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, onExportSheet, onProposal }: Props) {
+export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, onExportSheet, onProposal, shade }: Props) {
+  const [parcelsOpen, setParcelsOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const busy = running || !!autoRunning;
   const [error, setError] = useState("");
   const set = (p: Partial<LayoutOptions>) => onOptions({ ...o, ...p });
+  const isOut = (p: ReviewParcel) => o.excluded.includes(parcelKey(p)) || (o.waterOn && WATER_JIMOK.test(p.landChar?.jimok ?? ""));
 
   const g = blockGeometry(o);
   const [flatRaw, flatPitch] = pitchFor(o, 0);
@@ -56,7 +64,7 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
     setRunning(true);
     setError("");
     try {
-      onResult(await runAutoLayout(parcels, o));
+      onResult(await runAutoLayout(parcels, o, { shade }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "배치 계산 실패");
     } finally {
@@ -169,12 +177,84 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           <Row label="간격 올림 단위">
             <Num v={o.pitchStep} onChange={v => set({ pitchStep: v })} min={10} max={1000} step={10} unit="mm" />
           </Row>
-          <Row label="배치 제외 역경사" hint="북쪽으로 내려가는 경사">
-            <Num v={o.reverseLimit} onChange={v => set({ reverseLimit: v })} min={1} max={45} unit="° 이상" />
-          </Row>
           <div className="rounded bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-[11.5px] text-slate-600 leading-relaxed tabular-nums">
             평지 기준 앞뒤 간격(남측 끝 기준): 투영 깊이 {fmt(g.d * 1000)} + 그림자 {fmt((flatRaw - g.d) * 1000)} = {fmt(flatRaw * 1000)}mm →{" "}
             <b className="text-slate-900">{fmt(flatPitch * 1000)}mm</b>
+          </div>
+        </section>
+
+        {/* 배치 제외 조건 */}
+        <section className="px-5 py-4 border-b border-slate-200 space-y-2">
+          <div className="flex items-baseline justify-between">
+            <Label>배치 제외 조건</Label>
+            <span className="text-[11px] text-slate-400">켠 조건의 구역에는 블록을 놓지 않습니다</span>
+          </div>
+          <Toggle
+            on={o.reverseOn && o.terrain !== "flat"}
+            disabled={o.terrain === "flat"}
+            onChange={v => set({ reverseOn: v })}
+            color={EXCLUDE_COLORS.reverse}
+            label="역경사"
+            hint={o.terrain === "flat" ? "평지 가정에서는 적용 안 함" : "북쪽으로 내려가는 경사 (약 10m 범위 평균)"}
+          >
+            <Num v={o.reverseLimit} onChange={v => set({ reverseLimit: v })} min={1} max={45} unit="° 이상" disabled={!o.reverseOn || o.terrain === "flat"} />
+          </Toggle>
+          <Toggle on={o.steepOn} onChange={v => set({ steepOn: v })} color={EXCLUDE_COLORS.steep} label="급경사" hint="방향 무관 경사 크기 — 개발행위·산지 경사 기준">
+            <Num v={o.steepLimit} onChange={v => set({ steepLimit: v })} min={3} max={45} unit="° 이상" disabled={!o.steepOn} />
+          </Toggle>
+          <Toggle
+            on={o.shadeOn}
+            onChange={v => set({ shadeOn: v })}
+            color={EXCLUDE_COLORS.shade}
+            label="음영 손실"
+            hint={shade ? "일조 분석 부지 음영 지도(연간 손실) 기준" : "일조 분석에서 부지 음영 지도를 먼저 계산하세요"}
+            warn={o.shadeOn && !shade}
+          >
+            <Num v={o.shadeLimit} onChange={v => set({ shadeLimit: v })} min={1} max={50} unit="% 이상" disabled={!o.shadeOn} />
+          </Toggle>
+          <Toggle on={o.waterOn} onChange={v => set({ waterOn: v })} label="공공 지목 필지" hint="도로·구거·하천·제방·유지·철도 지목은 배치에서 뺌" />
+
+          {/* 필지별 포함/제외 */}
+          <div className="pt-1">
+            <button
+              onClick={() => setParcelsOpen(v => !v)}
+              className="w-full h-8 px-2.5 rounded-md ring-1 ring-slate-200 hover:bg-slate-50 flex items-center justify-between text-[12.5px] text-slate-700"
+            >
+              <span>
+                필지별 포함 · 제외
+                <span className="ml-1.5 text-slate-400 tabular-nums">
+                  {parcels.length - parcels.filter(p => isOut(p)).length}/{parcels.length}필지 배치
+                </span>
+              </span>
+              <span className="text-[10px] text-slate-400">{parcelsOpen ? "▲" : "▼"}</span>
+            </button>
+            {parcelsOpen && (
+              <div className="mt-1.5 max-h-56 overflow-y-auto rounded-md ring-1 ring-slate-200 divide-y divide-slate-100">
+                {parcels.map(p => {
+                  const key = parcelKey(p);
+                  const byJimok = o.waterOn && WATER_JIMOK.test(p.landChar?.jimok ?? "");
+                  const included = !byJimok && !o.excluded.includes(key);
+                  return (
+                    <label key={p.id} className={`flex items-center gap-2.5 px-2.5 py-1.5 text-[12px] ${byJimok ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
+                      <input
+                        type="checkbox"
+                        checked={included}
+                        disabled={byJimok}
+                        onChange={e =>
+                          set({ excluded: e.target.checked ? o.excluded.filter(k => k !== key) : [...o.excluded.filter(k => k !== key), key] })
+                        }
+                        className="accent-[#0b1b33]"
+                      />
+                      <span className="flex-1 min-w-0 truncate text-slate-800">
+                        {p.region.split(" ").slice(-1)[0]} {p.jibun}
+                      </span>
+                      <span className="shrink-0 text-slate-500">{p.landChar?.jimok ?? "-"}</span>
+                      <span className="shrink-0 w-20 text-right tabular-nums text-slate-500">{fmt(p.landChar?.area ?? 0)}㎡</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
 
@@ -234,10 +314,24 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
               </div>
             ))}
             <div className="text-[11.5px] text-slate-500 leading-relaxed space-y-1">
-              {result.reverseArea > 0 && (
+              {result.excluded.reverse > 0 && (
+                <ExcludeLine color={EXCLUDE_COLORS.reverse}>
+                  역경사 {result.options.reverseLimit}° 이상 제외 {fmt(result.excluded.reverse)}㎡ (약 10m 범위 평균)
+                </ExcludeLine>
+              )}
+              {result.excluded.steep > 0 && (
+                <ExcludeLine color={EXCLUDE_COLORS.steep}>
+                  경사 {result.options.steepLimit}° 이상 제외 {fmt(result.excluded.steep)}㎡ (약 10m 범위 평균)
+                </ExcludeLine>
+              )}
+              {result.excluded.shade > 0 && (
+                <ExcludeLine color={EXCLUDE_COLORS.shade}>
+                  음영 손실 {result.options.shadeLimit}% 이상 제외 {fmt(result.excluded.shade)}㎡
+                </ExcludeLine>
+              )}
+              {result.excluded.parcels.length > 0 && (
                 <p>
-                  <span className="inline-block w-3 h-2.5 rounded-sm bg-purple-500/70 align-middle mr-1" />
-                  역경사 {result.options.reverseLimit}° 이상 제외 {fmt(result.reverseArea)}㎡ (약 10m 범위 평균 경사 기준)
+                  배치에서 뺀 필지 {result.excluded.parcels.length}곳: {result.excluded.parcels.map(k => k.split(" ").slice(-2).join(" ")).join(", ")}
                 </p>
               )}
               <p>
@@ -249,6 +343,58 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           </section>
         )}
       </div>
+    </div>
+  );
+}
+
+function ExcludeLine({ color, children }: { color: string; children: React.ReactNode }) {
+  return (
+    <p>
+      <span className="inline-block w-3 h-2.5 rounded-sm align-middle mr-1" style={{ background: color, opacity: 0.75 }} />
+      {children}
+    </p>
+  );
+}
+
+/** 제외 조건 한 줄: 켜기/끄기 + 기준값 */
+function Toggle({
+  on,
+  onChange,
+  label,
+  hint,
+  color,
+  disabled,
+  warn,
+  children,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  color?: string;
+  disabled?: boolean;
+  warn?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className={`flex items-center gap-2.5 min-h-9 ${disabled ? "opacity-50" : ""}`}>
+      <button
+        role="switch"
+        aria-checked={on}
+        onClick={() => !disabled && onChange(!on)}
+        disabled={disabled}
+        className={`relative w-8 h-[18px] shrink-0 rounded-full transition-colors ${on ? "bg-[#0b1b33]" : "bg-slate-300"} disabled:cursor-not-allowed`}
+      >
+        <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all ${on ? "left-[16px]" : "left-[2px]"}`} />
+      </button>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-1.5 text-[12.5px] text-slate-700">
+          {color && <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color, opacity: 0.75 }} />}
+          {label}
+        </div>
+        {hint && <div className={`text-[11px] leading-snug ${warn ? "text-amber-700" : "text-slate-400"}`}>{hint}</div>}
+      </div>
+      {children}
     </div>
   );
 }
@@ -281,7 +427,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-function Num({ v, onChange, min, max, step = 1, unit }: { v: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string }) {
+function Num({ v, onChange, min, max, step = 1, unit, disabled }: { v: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string; disabled?: boolean }) {
   return (
     <span className="inline-flex items-center gap-1">
       <input
@@ -290,11 +436,12 @@ function Num({ v, onChange, min, max, step = 1, unit }: { v: number; onChange: (
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
         onChange={e => {
           const n = Number(e.target.value);
           if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, n)));
         }}
-        className="w-16 h-7 rounded border border-slate-300 px-1.5 text-right text-[12.5px] tabular-nums focus:outline-none focus:border-sky-500"
+        className="w-16 h-7 rounded border border-slate-300 px-1.5 text-right text-[12.5px] tabular-nums focus:outline-none focus:border-sky-500 disabled:bg-slate-50 disabled:text-slate-400"
       />
       {unit && <span className="text-[12px] text-slate-500">{unit}</span>}
     </span>

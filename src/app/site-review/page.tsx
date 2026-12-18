@@ -12,7 +12,7 @@ import SheetExport from "@/components/siteReview/SheetExport";
 import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
 import { useProposalDefaults } from "@/lib/proposalDefaultsClient";
 import { defaultStationName } from "@/lib/siteReview/sheet";
-import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, TERRAIN_MODE_LABEL, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
+import { DEFAULT_LAYOUT_OPTIONS, normalizeLayoutOptions, runAutoLayout, TERRAIN_MODE_LABEL, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
@@ -234,9 +234,12 @@ export default function SiteReviewPage() {
   // 부지 음영 지도(일조 분석)가 켜져 있으면 그것을 우선 표시
   const [solarOverlays, setSolarOverlays] = useState<MapOverlay[]>([]);
   const [shadeInfo, setShadeInfo] = useState<{ map: ShadeMap; metric: ShadeMetric } | null>(null);
+  // 마지막으로 계산한 부지 음영 지도 — 일조 패널을 닫아도 자동 배치 음영 제외에 쓰도록 보관 (새로 조회하면 지움)
+  const [lastShade, setLastShade] = useState<ShadeMap | null>(null);
   const onSolarOverlays = useCallback((o: MapOverlay[], info: { map: ShadeMap; metric: ShadeMetric } | null) => {
     setSolarOverlays(o);
     setShadeInfo(info);
+    if (info?.map) setLastShade(info.map);
   }, []);
   // 지도 위 마우스 위치의 음영 칸 값 (툴팁)
   const probe = useMemo(() => {
@@ -344,6 +347,7 @@ export default function SiteReviewPage() {
     setNeighbors([]);
     setNeighborState("idle");
     setLayoutResult(null);
+    setLastShade(null);
     setParcels(list);
 
     const results = new Map<string, ReviewParcel>();
@@ -532,7 +536,7 @@ export default function SiteReviewPage() {
     if (o.setbackDist) setSetbackDist(o.setbackDist);
     if (solarOpen) closeSolar();
     setLayoutResult(null);
-    setLayoutOptions(o.layout ?? DEFAULT_LAYOUT_OPTIONS);
+    setLayoutOptions(normalizeLayoutOptions(o.layout));
     if (o.layout) {
       // 배치까지 저장된 부지: 패널을 열어 두고 조회가 끝나면 같은 조건으로 재배치
       setMeasureMode("none");
@@ -546,7 +550,7 @@ export default function SiteReviewPage() {
     if (!o.layout || !done?.length) return;
     setLayoutAutoRunning(true);
     try {
-      setLayoutResult(await runAutoLayout(done, o.layout));
+      setLayoutResult(await runAutoLayout(done, normalizeLayoutOptions(o.layout)));
     } catch {
       // 실패하면 패널에서 다시 실행
     } finally {
@@ -1159,6 +1163,7 @@ export default function SiteReviewPage() {
                 onClose={toggleLayout}
                 onExportSheet={() => setSheetOpen(true)}
                 onProposal={makeProposal}
+                shade={lastShade}
               />
             )}
 
