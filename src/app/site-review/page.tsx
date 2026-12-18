@@ -10,6 +10,8 @@ import RecentSearches, { useRecentSearches } from "@/components/siteReview/Recen
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
 import SheetExport from "@/components/siteReview/SheetExport";
 import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
+import { fetchRoads } from "@/lib/siteReview/roads";
+import { estimateSiteSunHours, layoutCenter, type SiteSunHours } from "@/lib/siteReview/siteSunHours";
 import { useProposalDefaults } from "@/lib/proposalDefaultsClient";
 import { defaultStationName } from "@/lib/siteReview/sheet";
 import { DEFAULT_LAYOUT_OPTIONS, normalizeLayoutOptions, runAutoLayout, TERRAIN_MODE_LABEL, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
@@ -550,7 +552,9 @@ export default function SiteReviewPage() {
     if (!o.layout || !done?.length) return;
     setLayoutAutoRunning(true);
     try {
-      setLayoutResult(await runAutoLayout(done, normalizeLayoutOptions(o.layout)));
+      const lo = normalizeLayoutOptions(o.layout);
+      const roads = lo.roadOn ? await fetchRoads(done) : [];
+      setLayoutResult(await runAutoLayout(done, lo, { roads }));
     } catch {
       // 실패하면 패널에서 다시 실행
     } finally {
@@ -560,9 +564,40 @@ export default function SiteReviewPage() {
 
   const stationName = defaultStationName(groups[0]?.region ?? "");
 
+  // 제안서 일조시간: 배치가 끝나면 배치 중심에서 부지 검토값(위성 일사·지형 음영)을 미리 계산
+  const sunCenter = layoutReady && layoutResult ? layoutCenter(layoutResult) : null;
+  const sunKey = sunCenter && layoutResult ? `${sunCenter.lat.toFixed(4)},${sunCenter.lng.toFixed(4)},${layoutResult.options.tilt}` : "";
+  const [reviewSun, setReviewSun] = useState<{ key: string; v: SiteSunHours | null }>({ key: "", v: null });
+  useEffect(() => {
+    if (!sunKey) return;
+    let alive = true;
+    const [la, lo, tilt] = sunKey.split(",").map(Number);
+    estimateSiteSunHours(la, lo, tilt)
+      .then(v => alive && setReviewSun({ key: sunKey, v }))
+      .catch(() => alive && setReviewSun({ key: sunKey, v: null }));
+    return () => {
+      alive = false;
+    };
+  }, [sunKey]);
+  const reviewSunReady = !!sunKey && reviewSun.key === sunKey;
+  const reviewSunValue = reviewSunReady ? reviewSun.v : null;
+  const [sunMode, setSunMode] = useState<"review" | "manual">("review");
+
   const makeProposal = () => {
     if (!layoutResult || !layoutReady) return;
-    const data = proposalFromLayout({ parcels: siteParcels, neighbors, layout: layoutResult, stationName, location: sheetLocation, defaults: proposalDefaults });
+    if (sunMode === "review" && !reviewSunReady) {
+      setProposalNotice("부지 검토 일조시간을 계산하는 중입니다. 잠시 후 다시 눌러주세요.");
+      return;
+    }
+    const data = proposalFromLayout({
+      parcels: siteParcels,
+      neighbors,
+      layout: layoutResult,
+      stationName,
+      location: sheetLocation,
+      defaults: proposalDefaults,
+      sun: { mode: sunMode, review: reviewSunValue },
+    });
     const opened = openProposal(data);
     setProposalNotice(opened ? "" : "팝업이 차단되었습니다. 브라우저 주소창의 팝업 허용 후 다시 눌러주세요.");
   };
@@ -830,10 +865,38 @@ export default function SiteReviewPage() {
                     state={layoutReady ? "ready" : "lock"}
                     note={proposalNotice || undefined}
                   >
-                    <WorkButton onClick={makeProposal} disabled={!layoutReady} primary>
-                      제안서 작성
+                    <WorkButton onClick={makeProposal} disabled={!layoutReady || (sunMode === "review" && !reviewSunReady)} primary>
+                      {layoutReady && sunMode === "review" && !reviewSunReady ? "일조 계산 중" : "제안서 작성"}
                     </WorkButton>
                   </WorkRow>
+                  {layoutReady && (
+                    <div className="px-3 py-2.5 bg-slate-50/70">
+                      <div className="text-[11.5px] font-semibold text-slate-600">제안서 일평균 일조시간</div>
+                      <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-md bg-slate-200/70 p-1">
+                        <button
+                          onClick={() => setSunMode("review")}
+                          disabled={reviewSunReady && !reviewSunValue}
+                          className={`h-8 rounded text-[11.5px] font-semibold disabled:opacity-40 ${sunMode === "review" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+                        >
+                          부지 검토값{" "}
+                          <span className="tabular-nums">
+                            {reviewSunValue ? `${reviewSunValue.hours.toFixed(2)}h` : reviewSunReady ? "실패" : "계산 중…"}
+                          </span>
+                        </button>
+                        <button
+                          onClick={() => setSunMode("manual")}
+                          className={`h-8 rounded text-[11.5px] font-semibold ${sunMode === "manual" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+                        >
+                          기준값 <span className="tabular-nums">{proposalDefaults.peakSunHours}h</span>
+                        </button>
+                      </div>
+                      <p className="mt-1.5 text-[10.5px] leading-relaxed text-slate-500">
+                        {sunMode === "review"
+                          ? reviewSunValue?.note ?? "배치 중심점에서 위성 일사량과 주변 지형 음영으로 계산합니다 (수십 초 소요)."
+                          : "회사 기본값(관리자 설정)을 씁니다. 제안서 편집에서 현장별로 바꿀 수 있습니다."}
+                      </p>
+                    </div>
+                  )}
                   <WorkRow no="4" title="검토 자료" desc="부지 검토도(DXF) · 필지별 검토표(엑셀)" state={stats.done ? "ready" : "lock"}>
                     <div className="flex gap-1">
                       <WorkButton onClick={exportDxf} disabled={!stats.done || running || neighborState === "loading"}>

@@ -13,6 +13,7 @@
 //  - 급경사 ≥ 기준°  : 경사 크기(방향 무관) — 개발행위·산지전용 경사 기준 검토용, 모든 지형 처리에 적용
 //  - 음영 손실 ≥ 기준% : 일조 분석의 부지 음영 지도(연간 손실)가 있을 때
 //  - 지목 도로·구거·하천·제방·유지 필지, 사용자가 고른 필지
+//  - 실제 도로: 수치지형도 도로중심선(지목과 무관한 농로·소로·임도) 폭/2 + 여유 만큼 빼고 배치
 //
 // 지형 처리 (토목 가정)
 //  - flat   : 평지 가정 (경사 보정 없음)
@@ -22,10 +23,11 @@
 
 import buffer from "@turf/buffer";
 import union from "@turf/union";
+import difference from "@turf/difference";
 import { featureCollection, feature } from "@turf/helpers";
 import type { Feature, MultiPolygon, Polygon } from "geojson";
 import { geometriesBox, gridBounds, lngLatToPx, loadDemGrid, polygonMask, rgbaToDataUrl, type DemGrid } from "./demGrid";
-import type { GeoGeometry, MapOverlay, ReviewParcel } from "./types";
+import type { GeoGeometry, MapOverlay, ReviewParcel, RoadLine } from "./types";
 import { shadeAt, type ShadeMap } from "./shadeMap";
 import { toTm, zoneForLon } from "./tm";
 
@@ -89,6 +91,9 @@ export interface LayoutOptions {
   waterOn: boolean;
   /** 배치에서 뺄 필지 (parcelKey) */
   excluded: string[];
+  /** 실제 도로(수치지형도 도로선) 제외, 도로 가장자리에서 띄울 여유(m) */
+  roadOn: boolean;
+  roadMargin: number;
 }
 
 export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
@@ -110,7 +115,12 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
   shadeLimit: 8,
   waterOn: false,
   excluded: [],
+  roadOn: true,
+  roadMargin: 1,
 };
+
+/** 도로 폭 자료가 없을 때 가정 폭(m) */
+const ROAD_DEFAULT_WIDTH = 3;
 
 /** 예전에 저장된 조건(항목 일부 없음)도 현재 기본값으로 채워 쓴다 */
 export function normalizeLayoutOptions(o: Partial<LayoutOptions> | null | undefined): LayoutOptions {
@@ -125,6 +135,7 @@ export function layoutExclusionText(o: LayoutOptions): string {
     n.steepOn ? `경사 ${n.steepLimit}° 이상` : "",
     n.shadeOn ? `음영 손실 ${n.shadeLimit}% 이상` : "",
     n.waterOn ? "도로·구거·하천 지목" : "",
+    n.roadOn ? `실제 도로(+${n.roadMargin}m)` : "",
     n.excluded.length ? `지정 필지 ${n.excluded.length}곳` : "",
   ]
     .filter(Boolean)
@@ -141,6 +152,7 @@ export const EXCLUDE_COLORS = {
   reverse: "#a855f7",
   steep: "#ea580c",
   shade: "#475569",
+  road: "#dc2626",
 } as const;
 
 /** 블록 치수 (m) */
@@ -201,7 +213,7 @@ export interface LayoutResult {
   /** 역경사 제외 면적(㎡, 안쪽선 안) */
   reverseArea: number;
   /** 조건별 제외 면적(㎡, 안쪽선 안 — 겹치면 앞 조건에 셈)과 제외 필지 */
-  excluded: { reverse: number; steep: number; shade: number; parcels: string[] };
+  excluded: { reverse: number; steep: number; shade: number; road: number; parcels: string[] };
   /** 제외 구역 표시 이미지 */
   overlay: MapOverlay | null;
   precise: boolean;
@@ -375,6 +387,8 @@ function fitPlane(pts: { x: number; y: number; z: number }[]) {
 export interface LayoutContext {
   /** 일조 분석의 부지 음영 지도 (음영 제외용) */
   shade?: ShadeMap | null;
+  /** 실제 도로선 (도로 제외용, 불러오지 못했으면 null) */
+  roads?: RoadLine[] | null;
 }
 
 export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions, ctx: LayoutContext = {}): Promise<LayoutResult> {
@@ -383,7 +397,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
   const excludedParcels: string[] = [];
   const empty = (msg: string): LayoutResult => ({
     options: o, blocks: [], zones: [], modules: 0, kw: 0, insetArea: null, reverseArea: 0,
-    excluded: { reverse: 0, steep: 0, shade: 0, parcels: excludedParcels }, overlay: null, precise: false, demRes: 0, warnings: [msg],
+    excluded: { reverse: 0, steep: 0, shade: 0, road: 0, parcels: excludedParcels }, overlay: null, precise: false, demRes: 0, warnings: [msg],
   });
 
   // 1) 외곽 경계(제외 필지 뺀 나머지) → 안쪽선
@@ -404,12 +418,46 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
     outline = null;
   }
   if (!outline) return empty("필지 경계를 합치지 못했습니다");
-  const insetArea = (o.inset > 0 ? buffer(outline, -o.inset, { units: "meters", steps: 8 }) : outline) as Feature<Polygon | MultiPolygon> | undefined;
+  let insetArea = (o.inset > 0 ? buffer(outline, -o.inset, { units: "meters", steps: 8 }) : outline) as Feature<Polygon | MultiPolygon> | null | undefined;
   if (!insetArea || !insetArea.geometry) return empty(`경계에서 ${o.inset}m 안쪽에 남는 면적이 없습니다`);
 
   const box = geometriesBox([insetArea.geometry as GeoGeometry]);
   const lng0 = (box[0] + box[2]) / 2, lat0 = (box[1] + box[3]) / 2;
   const frame = localFrame(lng0, lat0);
+  const areaOf = (f: Feature<Polygon | MultiPolygon>) =>
+    polygonsOf(f).reduce((sum, poly) => {
+      const rs = poly.map(r => r.map(([lng, lat]) => frame.to(lng, lat)) as Ring);
+      return sum + ringArea(rs[0]) - rs.slice(1).reduce((t, r) => t + ringArea(r), 0);
+    }, 0);
+
+  // 실제 도로: 도로선을 (폭/2 + 여유)만큼 넓혀 안쪽선에서 뺀다
+  let roadArea = 0;
+  if (o.roadOn) {
+    if (!ctx.roads) warnings.push("도로 자료를 불러오지 못해 실제 도로 제외는 적용하지 않았습니다");
+    else {
+      const strips: Feature<Polygon | MultiPolygon>[] = [];
+      for (const r of ctx.roads) {
+        const half = (r.width > 0 ? r.width : ROAD_DEFAULT_WIDTH) / 2 + o.roadMargin;
+        for (const line of r.lines) {
+          if (line.length < 2) continue;
+          const b = buffer(feature({ type: "LineString", coordinates: line }), half, { units: "meters", steps: 4 }) as Feature<Polygon | MultiPolygon> | undefined;
+          if (b?.geometry) strips.push(b);
+        }
+      }
+      if (strips.length) {
+        try {
+          const before = areaOf(insetArea);
+          const roadsAll = strips.length === 1 ? strips[0] : (union(featureCollection(strips)) as Feature<Polygon | MultiPolygon> | null);
+          const cut = roadsAll ? (difference(featureCollection([insetArea, roadsAll])) as Feature<Polygon | MultiPolygon> | null) : insetArea;
+          if (!cut?.geometry) return empty("실제 도로를 빼고 나면 배치할 면적이 없습니다");
+          insetArea = cut;
+          roadArea = Math.max(0, before - areaOf(cut));
+        } catch {
+          warnings.push("도로 영역 계산에 실패해 실제 도로 제외는 적용하지 않았습니다");
+        }
+      }
+    }
+  }
 
   // 2) 표고 — 평지 가정은 역경사를 보지 않음
   const useReverse = o.reverseOn && o.terrain !== "flat";
@@ -615,7 +663,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
     kw: (modules * o.module.watt) / 1000,
     insetArea,
     reverseArea,
-    excluded: { reverse: areaBy[1], steep: areaBy[2], shade: areaBy[3], parcels: excludedParcels },
+    excluded: { reverse: areaBy[1], steep: areaBy[2], shade: areaBy[3], road: roadArea, parcels: excludedParcels },
     overlay,
     precise: terrain?.grid.precise ?? false,
     demRes: terrain?.grid.res ?? 0,

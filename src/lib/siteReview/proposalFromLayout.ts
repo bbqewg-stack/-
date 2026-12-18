@@ -18,9 +18,11 @@ export interface ProposalSource {
   location: string;
   /** 회사 기본값 (관리자 설정) */
   defaults: ProposalDefaults;
+  /** 일조시간 기준: 부지 검토 계산값(있으면) 또는 기준값 */
+  sun: { mode: "review" | "manual"; review: { hours: number; note: string } | null };
 }
 
-export function proposalFromLayout({ parcels, neighbors, layout, stationName, location, defaults }: ProposalSource): ProposalData {
+export function proposalFromLayout({ parcels, neighbors, layout, stationName, location, defaults, sun }: ProposalSource): ProposalData {
   const o = layout.options;
   const perBlock = o.rows * o.cols;
   // 같은 부지로 다시 만들 때는 그 현장에서 직전에 고친 단가·고객명 등을 이어받는다 (그 외에는 회사 기본값)
@@ -33,10 +35,17 @@ export function proposalFromLayout({ parcels, neighbors, layout, stationName, lo
           recRate: prev.recRate,
           recWeight: prev.recWeight,
           constructionUnitPriceWan: prev.constructionUnitPriceWan,
-          peakSunHours: prev.peakSunHours,
           systemEfficiency: prev.systemEfficiency,
+          loanOn: prev.loanOn,
+          loanRatio: prev.loanRatio,
+          loanRate: prev.loanRate,
+          loanGraceYears: prev.loanGraceYears,
+          loanYears: prev.loanYears,
+          loanMethod: prev.loanMethod,
         }
       : {};
+  const manualSunHours = (prev && prev.siteType === "land" && prev.location === location ? prev.manualSunHours : undefined) ?? defaults.peakSunHours;
+  const useReview = sun.mode === "review" && !!sun.review;
 
   let mapImageDataUrl = "";
   try {
@@ -74,6 +83,11 @@ export function proposalFromLayout({ parcels, neighbors, layout, stationName, lo
       }),
     mapImageDataUrl,
     ...keep,
+    sunHoursMode: useReview ? "review" : "manual",
+    reviewSunHours: sun.review?.hours,
+    reviewSunNote: sun.review?.note,
+    manualSunHours,
+    peakSunHours: useReview ? sun.review!.hours : manualSunHours,
   };
 }
 

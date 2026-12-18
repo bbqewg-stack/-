@@ -9,6 +9,14 @@ export interface ProposalZone {
 }
 
 export type SiteType = "roof" | "land";
+export type SunHoursMode = "review" | "manual";
+export type LoanMethod = "equalPayment" | "equalPrincipal" | "bullet";
+
+export const LOAN_METHOD_LABEL: Record<LoanMethod, string> = {
+  equalPayment: "원리금 균등분할상환",
+  equalPrincipal: "원금 균등분할상환",
+  bullet: "만기 일시상환",
+};
 
 export const SITE_TYPE_LABEL: Record<SiteType, { kind: string; scale: string; structure: string[] }> = {
   roof: {
@@ -40,6 +48,26 @@ export interface ProposalData {
   mapImageDataUrl: string;
   /** 설치 유형 — 없으면 지붕형(기존 모듈 배치도 연동) */
   siteType?: SiteType;
+  // ── 일조시간 기준 ──
+  /** review: 부지 검토(위성 일사량·지형 음영) 계산값, manual: 기본값/직접 입력 */
+  sunHoursMode?: SunHoursMode;
+  /** 부지 검토 계산값 (h/일) */
+  reviewSunHours?: number;
+  /** 계산 근거 설명 */
+  reviewSunNote?: string;
+  /** 직접 입력 값 (모드를 바꿔도 보관) */
+  manualSunHours?: number;
+  // ── 금융 조건 ──
+  loanOn?: boolean;
+  /** 대출 비율 (% of 공사비) */
+  loanRatio?: number;
+  /** 연 금리 (%) */
+  loanRate?: number;
+  /** 거치 기간 (년, 이자만 납입) */
+  loanGraceYears?: number;
+  /** 상환 기간 (년, 거치 후) */
+  loanYears?: number;
+  loanMethod?: LoanMethod;
   // editable
   clientName: string;
   smpRate: number;              // SMP 단가 (원/kWh)
@@ -97,6 +125,12 @@ export interface ProposalDefaults {
   peakSunHours: number;
   /** 0~1 */
   systemEfficiency: number;
+  loanOn: boolean;
+  loanRatio: number;
+  loanRate: number;
+  loanGraceYears: number;
+  loanYears: number;
+  loanMethod: LoanMethod;
   companyName: string;
   companyTel: string;
   companyFax: string;
@@ -113,6 +147,12 @@ export const FACTORY_PROPOSAL_DEFAULTS: ProposalDefaults = {
   constructionUnitPriceWan: 95,
   peakSunHours: 3.6,
   systemEfficiency: 1,
+  loanOn: false,
+  loanRatio: 70,
+  loanRate: 5,
+  loanGraceYears: 1,
+  loanYears: 15,
+  loanMethod: "equalPayment",
   companyName: "주식회사 티앤이",
   companyTel: "055-291-5567",
   companyFax: "055-291-5568",
@@ -122,13 +162,20 @@ export const FACTORY_PROPOSAL_DEFAULTS: ProposalDefaults = {
   companyLicense: "제 경남-02113 호",
 };
 
-const NUM_RANGE: Record<"smpRate" | "recRate" | "recWeight" | "constructionUnitPriceWan" | "peakSunHours" | "systemEfficiency", [number, number]> = {
+const NUM_RANGE: Record<
+  "smpRate" | "recRate" | "recWeight" | "constructionUnitPriceWan" | "peakSunHours" | "systemEfficiency" | "loanRatio" | "loanRate" | "loanGraceYears" | "loanYears",
+  [number, number]
+> = {
   smpRate: [0, 1000],
   recRate: [0, 1000],
   recWeight: [0, 10],
   constructionUnitPriceWan: [0, 1000],
   peakSunHours: [0.5, 8],
   systemEfficiency: [0.3, 1.2],
+  loanRatio: [0, 100],
+  loanRate: [0, 30],
+  loanGraceYears: [0, 10],
+  loanYears: [1, 30],
 };
 const TEXT_KEYS = ["companyName", "companyTel", "companyFax", "companyEmail", "companyWeb", "companyAddress", "companyLicense"] as const;
 
@@ -143,6 +190,11 @@ export function normalizeProposalDefaults(raw: unknown): ProposalDefaults {
   for (const k of TEXT_KEYS) {
     if (typeof r[k] === "string") out[k] = (r[k] as string).trim().slice(0, 120);
   }
+  if (typeof r.loanOn === "boolean") out.loanOn = r.loanOn;
+  else if (r.loanOn === "true" || r.loanOn === "false") out.loanOn = r.loanOn === "true";
+  if (typeof r.loanMethod === "string" && r.loanMethod in LOAN_METHOD_LABEL) out.loanMethod = r.loanMethod as LoanMethod;
+  out.loanGraceYears = Math.round(out.loanGraceYears);
+  out.loanYears = Math.round(out.loanYears);
   return out;
 }
 
@@ -183,4 +235,71 @@ export function loadProposalData(): ProposalData | null {
     const raw = localStorage.getItem(PROPOSAL_LS_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
+}
+
+// ── 대출 상환 스케줄 (월 단위 계산 → 연도별 합계) ──
+export interface LoanYear {
+  year: number;
+  principal: number; // 만원
+  interest: number; // 만원
+  balance: number; // 연말 잔액 (만원)
+}
+
+export interface LoanPlan {
+  amount: number; // 대출금 (만원)
+  equity: number; // 자기자본 (만원)
+  years: LoanYear[];
+  totalInterest: number;
+  /** 거치 후 첫 해 연 상환액 (원금+이자) */
+  firstRepayYear: number;
+  firstRepayAmount: number;
+}
+
+export function calcLoanPlan(data: Pick<ProposalData, "constructionUnitPriceWan" | "totalCapacityKw" | "loanOn" | "loanRatio" | "loanRate" | "loanGraceYears" | "loanYears" | "loanMethod">): LoanPlan | null {
+  if (!data.loanOn) return null;
+  const cost = calcConstructionCostWan(data);
+  const amount = Math.round((cost * Math.min(100, Math.max(0, data.loanRatio ?? 0))) / 100);
+  if (amount <= 0) return null;
+  const r = Math.max(0, data.loanRate ?? 0) / 100 / 12;
+  const G = Math.max(0, Math.round(data.loanGraceYears ?? 0)) * 12;
+  const N = Math.max(1, Math.round(data.loanYears ?? 1)) * 12;
+  const method = data.loanMethod ?? "equalPayment";
+  const pay = method === "equalPayment" ? (r > 0 ? (amount * r) / (1 - Math.pow(1 + r, -N)) : amount / N) : 0;
+
+  const years: LoanYear[] = [];
+  let bal = amount;
+  let totalInterest = 0;
+  for (let m = 1; m <= G + N; m++) {
+    const y = Math.ceil(m / 12);
+    if (!years[y - 1]) years[y - 1] = { year: y, principal: 0, interest: 0, balance: 0 };
+    const it = bal * r;
+    let pr = 0;
+    if (m > G) {
+      const k = m - G; // 상환 회차
+      if (method === "equalPayment") pr = pay - it;
+      else if (method === "equalPrincipal") pr = amount / N;
+      else pr = k === N ? bal : 0;
+      if (k === N) pr = bal; // 끝전 정리
+    }
+    bal = Math.max(0, bal - pr);
+    years[y - 1].principal += pr;
+    years[y - 1].interest += it;
+    years[y - 1].balance = bal;
+    totalInterest += it;
+  }
+  const firstRepayYear = Math.floor(G / 12) + 1;
+  const fr = years[firstRepayYear - 1];
+  return {
+    amount,
+    equity: cost - amount,
+    years,
+    totalInterest,
+    firstRepayYear,
+    firstRepayAmount: fr ? fr.principal + fr.interest : 0,
+  };
+}
+
+/** 일조시간 기준 표시 */
+export function sunHoursSourceLabel(data: Pick<ProposalData, "sunHoursMode">): string {
+  return data.sunHoursMode === "review" ? "부지 검토 계산값" : "기준값";
 }

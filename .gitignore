@@ -48,3 +48,5 @@ next-env.d.ts
 
 # 테스트 출력물·참고 파일 (커밋 안 함)
 /_참고자료/
+
+.claude/settings.local.json

@@ -9,6 +9,10 @@ import {
   PROPOSAL_LS_KEY,
   SITE_TYPE_LABEL,
   type SiteType,
+  LOAN_METHOD_LABEL,
+  type LoanMethod,
+  calcLoanPlan,
+  sunHoursSourceLabel,
   saveProposalData,
   calcAnnualGenerationKwh,
   calcAnnualRevenueWan,
@@ -130,13 +134,79 @@ function EditSidebar({ data, onChange }: { data: ProposalData; onChange: (d: Pro
         <input className={inputCls} type="number" value={data.constructionUnitPriceWan}
           onChange={e => set({ constructionUnitPriceWan: +e.target.value })} />
       </Field>
-      <Field label="일평균 일조시간 (h)">
-        <input className={inputCls} type="number" step="0.1" value={data.peakSunHours} onChange={e => set({ peakSunHours: +e.target.value })} />
+      <Field label="일평균 일조시간 기준">
+        {data.reviewSunHours ? (
+          <div className="grid grid-cols-2 gap-1 mb-2 rounded bg-slate-700 p-1">
+            {(["review", "manual"] as const).map(m => (
+              <button
+                key={m}
+                onClick={() =>
+                  set(
+                    m === "review"
+                      ? { sunHoursMode: "review", peakSunHours: data.reviewSunHours!, manualSunHours: data.sunHoursMode === "review" ? data.manualSunHours : data.peakSunHours }
+                      : { sunHoursMode: "manual", peakSunHours: data.manualSunHours ?? data.peakSunHours },
+                  )
+                }
+                className={`text-[11px] py-1.5 rounded font-semibold ${
+                  (data.sunHoursMode ?? "manual") === m ? "bg-blue-500 text-white" : "text-slate-300 hover:bg-slate-600"
+                }`}
+              >
+                {m === "review" ? `부지 검토값 ${(data.reviewSunHours ?? 0).toFixed(2)}h` : "직접 입력"}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {data.sunHoursMode === "review" && data.reviewSunHours ? (
+          <p className="text-[11px] leading-relaxed text-slate-400">{data.reviewSunNote}</p>
+        ) : (
+          <input
+            className={inputCls}
+            type="number"
+            step="0.01"
+            value={data.peakSunHours}
+            onChange={e => set({ peakSunHours: +e.target.value, manualSunHours: +e.target.value, sunHoursMode: "manual" })}
+          />
+        )}
       </Field>
       <Field label="시스템 효율 (%)">
         <input className={inputCls} type="number" value={Math.round(data.systemEfficiency * 100)}
           onChange={e => set({ systemEfficiency: +e.target.value / 100 })} />
       </Field>
+
+      <hr className="border-slate-600 my-4" />
+      <div className="flex items-center justify-between mb-3">
+        <p className="text-xs font-bold text-slate-300 uppercase tracking-widest">금융 조건</p>
+        <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+          <input type="checkbox" checked={!!data.loanOn} onChange={e => set({ loanOn: e.target.checked })} className="accent-blue-500" />
+          대출 적용
+        </label>
+      </div>
+      {data.loanOn && (
+        <>
+          <Field label={`대출 비율 (%) → 대출금 ${Math.round((totalCost * (data.loanRatio ?? 0)) / 100).toLocaleString("ko")}만원`}>
+            <input className={inputCls} type="number" min={0} max={100} value={data.loanRatio ?? 0} onChange={e => set({ loanRatio: +e.target.value })} />
+          </Field>
+          <Field label="연 금리 (%)">
+            <input className={inputCls} type="number" step="0.01" min={0} value={data.loanRate ?? 0} onChange={e => set({ loanRate: +e.target.value })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="거치 기간 (년)">
+              <input className={inputCls} type="number" min={0} max={10} value={data.loanGraceYears ?? 0} onChange={e => set({ loanGraceYears: Math.max(0, Math.round(+e.target.value)) })} />
+            </Field>
+            <Field label="상환 기간 (년)">
+              <input className={inputCls} type="number" min={1} max={30} value={data.loanYears ?? 1} onChange={e => set({ loanYears: Math.max(1, Math.round(+e.target.value)) })} />
+            </Field>
+          </div>
+          <Field label="상환 방식">
+            <select className={inputCls} value={data.loanMethod ?? "equalPayment"} onChange={e => set({ loanMethod: e.target.value as LoanMethod })}>
+              {(Object.keys(LOAN_METHOD_LABEL) as LoanMethod[]).map(m => (
+                <option key={m} value={m}>{LOAN_METHOD_LABEL[m]}</option>
+              ))}
+            </select>
+          </Field>
+          <p className="text-[11px] leading-relaxed text-slate-400 -mt-1 mb-2">거치 기간에는 이자만 내고, 이후 상환 기간 동안 선택한 방식으로 갚습니다. 월 단위로 계산합니다.</p>
+        </>
+      )}
 
       <hr className="border-slate-600 my-4" />
       <p className="text-xs font-bold text-slate-300 mb-3 uppercase tracking-widest">배치도 이미지</p>
@@ -308,7 +378,7 @@ function ExecutiveSummaryPage({ data }: { data: ProposalData }) {
         <div>
           <div className="grid grid-cols-4 gap-4 mb-5">
             <KpiCard label="예상 설치 용량" value={fmtKw(data.totalCapacityKw)} sub={`모듈 ${data.totalModules.toLocaleString("ko")}장`} accent />
-            <KpiCard label="연간 예상 발전량" value={fmtKwh(annualKwh)} sub={`일조 ${data.peakSunHours}h/일 기준`} />
+            <KpiCard label="연간 예상 발전량" value={fmtKwh(annualKwh)} sub={`일조 ${data.peakSunHours}h/일 기준 (${sunHoursSourceLabel(data)})`} />
             <KpiCard label="연평균 예상 수익" value={fmtWan(annualWan)} sub={`단가 ${calcBlendedRate(data).toFixed(1)}원/kWh`} />
             <KpiCard label="예상 투자 회수 기간" value={`${breakevenYr}년`} sub={`20년 예상 누적 ${fmtWan(twentyYrWan)}`} accent />
           </div>
@@ -447,7 +517,7 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
                   ["모듈 구성", `${data.modulesPerString}직렬 × ${data.totalStrings}병렬`],
                 ] : []),
                 ["계통 연계", data.totalCapacityKw >= 1000 ? "22.9kV 특고압" : "380V 저압"],
-                ["일조 시간", `${data.peakSunHours} h/일`],
+                ["일조 시간", `${data.peakSunHours} h/일 (${sunHoursSourceLabel(data)})`],
                 ["시스템 효율", `${Math.round(data.systemEfficiency * 100)} %`],
               ].map(([k, v], i) => (
                 <tr key={i} className={i % 2 === 0 ? "bg-slate-50" : "bg-white"}>
@@ -497,7 +567,7 @@ function SystemLayoutPage({ data }: { data: ProposalData }) {
           <div>
             <p className="font-semibold text-slate-700 mb-1.5">발전 조건</p>
             <ul className="space-y-1">
-              <li>· 일평균 일조시간 {data.peakSunHours}h 기준</li>
+              <li>· 일평균 일조시간 {data.peakSunHours}h 기준 ({sunHoursSourceLabel(data)})</li>
               <li>· 기상 조건에 따라 실제 발전량 변동 가능</li>
               <li>· 발전량 분석은 연간 0.6% 출력 저하 반영</li>
             </ul>
@@ -594,7 +664,7 @@ function RevenuePage({ data }: { data: ProposalData }) {
       <div className="grid grid-cols-4 gap-3 mb-6">
         {[
           { k: "SMP+REC 적용 단가", v: `${blended.toFixed(1)}원/kWh`, sub: `SMP ${data.smpRate} + REC ${data.recRate}×${data.recWeight}` },
-          { k: "1년차 예상 발전량", v: fmtKwh(annualKwh), sub: `${data.peakSunHours}h × 365일` },
+          { k: "1년차 예상 발전량", v: fmtKwh(annualKwh), sub: `${data.peakSunHours}h × 365일 · ${sunHoursSourceLabel(data)}` },
           { k: "1년차 예상 수익", v: fmtWan(annualWan), sub: "순수익 (세전)" },
           { k: "예상 공사금액", v: fmtWan(cost), sub: "VAT 별도" },
         ].map(({ k, v, sub }) => (
@@ -679,12 +749,98 @@ function RevenuePage({ data }: { data: ProposalData }) {
   );
 }
 
-// ── 05. Business Overview (SMP/REC) ─────────────────────────────────────────
+// ── 04. Financing & Cash Flow (대출 적용 시) ─────────────────────────────────
 
-function BusinessOverviewPage({ data }: { data: ProposalData }) {
+function FinancePage({ data }: { data: ProposalData }) {
+  const plan = calcLoanPlan(data)!;
+  const annualWan = calcAnnualRevenueWan(data);
+  const cost = calcConstructionCostWan(data);
+  // 인쇄 한 장에 들어가도록 최대 25년까지 표시 (대출 기간이 더 길면 안내)
+  const horizon = Math.min(25, Math.max(20, plan.years.length));
+  const rows = Array.from({ length: horizon }, (_, i) => {
+    const y = i + 1;
+    const rev = degradedYearlyWan(annualWan, y);
+    const ly = plan.years[i];
+    const principal = ly?.principal ?? 0;
+    const interest = ly?.interest ?? 0;
+    return { y, rev, principal, interest, debt: principal + interest, net: rev - principal - interest, balance: ly?.balance ?? 0 };
+  });
+  let cum = 0;
+  const withCum = rows.map(r => ({ ...r, cum: (cum += r.net) }));
+  const payback = plan.equity > 0 ? withCum.find(r => r.cum >= plan.equity)?.y ?? 0 : 0;
+  const net20 = withCum.slice(0, 20).reduce((a, r) => a + r.net, 0);
+  const roe = plan.equity > 0 ? Math.round(((net20 - plan.equity) / plan.equity) * 100) : 0;
+  const minDscr = Math.min(...withCum.filter(r => r.debt > 0).map(r => r.rev / r.debt));
+  const w = (n: number) => fmtWan(Math.round(n));
+
   return (
     <Page>
-      <SectionTitle num="04" title="태양광 수익구조" sub="SMP & REC Revenue Structure" />
+      <SectionTitle num="04" title="금융 조건 및 현금흐름" sub={`Financing & Cash Flow · ${LOAN_METHOD_LABEL[data.loanMethod ?? "equalPayment"]}`} />
+
+      <div className="grid grid-cols-6 gap-2.5 mb-4">
+        {[
+          { k: "총 사업비", v: w(cost), sub: "VAT 별도" },
+          { k: "대출금", v: w(plan.amount), sub: `사업비의 ${data.loanRatio}%` },
+          { k: "자기자본", v: w(plan.equity), sub: `사업비의 ${100 - (data.loanRatio ?? 0)}%` },
+          { k: "대출 조건", v: `연 ${data.loanRate}%`, sub: `거치 ${data.loanGraceYears}년 · 상환 ${data.loanYears}년` },
+          { k: `첫 상환 연도(${plan.firstRepayYear}년차) 상환액`, v: w(plan.firstRepayAmount), sub: `총 이자 ${w(plan.totalInterest)}` },
+          { k: "자기자본 회수", v: payback ? `${payback}년차` : "20년 내 미회수", sub: `20년 자기자본 수익률 ${roe}%` },
+        ].map(({ k, v, sub }) => (
+          <div key={k} className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+            <p className="text-[10.5px] text-slate-400 leading-tight">{k}</p>
+            <p className="text-[15px] font-black text-navy mt-0.5">{v}</p>
+            <p className="text-[10.5px] text-slate-400 mt-0.5">{sub}</p>
+          </div>
+        ))}
+      </div>
+
+      <table className="w-full text-[11px] border-collapse tabular-nums">
+        <thead>
+          <tr className="bg-navy text-white">
+            {["연차", "발전 수익", "원금 상환", "이자", "상환 합계", "순현금흐름", "누적 순현금", "대출 잔액"].map((h, i) => (
+              <th key={h} className={`py-1.5 px-2 font-semibold ${i ? "text-right" : "text-left"}`}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {withCum.slice(0, horizon).map((r, i) => {
+            const isPayback = r.y === payback;
+            return (
+              <tr key={r.y} className={isPayback ? "bg-emerald-50" : i % 2 ? "bg-slate-50" : "bg-white"}>
+                <td className="py-[3px] px-2 border border-slate-200 font-semibold text-navy">
+                  {r.y}년{r.y <= (data.loanGraceYears ?? 0) && <span className="ml-1 text-[9.5px] text-slate-400 font-normal">거치</span>}
+                </td>
+                <td className="py-[3px] px-2 border border-slate-200 text-right">{w(r.rev)}</td>
+                <td className="py-[3px] px-2 border border-slate-200 text-right text-slate-600">{r.principal ? w(r.principal) : "-"}</td>
+                <td className="py-[3px] px-2 border border-slate-200 text-right text-slate-600">{r.interest ? w(r.interest) : "-"}</td>
+                <td className="py-[3px] px-2 border border-slate-200 text-right font-medium">{r.debt ? w(r.debt) : "-"}</td>
+                <td className={`py-[3px] px-2 border border-slate-200 text-right font-semibold ${r.net < 0 ? "text-rose-600" : "text-slate-800"}`}>{w(r.net)}</td>
+                <td className={`py-[3px] px-2 border border-slate-200 text-right font-bold ${isPayback ? "text-emerald-600" : r.cum >= plan.equity ? "text-blue-600" : "text-slate-700"}`}>
+                  {w(r.cum)}
+                  {isPayback && <span className="ml-1 bg-emerald-500 text-white px-1.5 rounded-full text-[9.5px]">회수</span>}
+                </td>
+                <td className="py-[3px] px-2 border border-slate-200 text-right text-slate-500">{r.balance > 0.5 ? w(r.balance) : "-"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      <p className="text-[10.5px] text-slate-400 mt-2 leading-relaxed">
+        ※ 순현금흐름 = 발전 수익(연 0.6% 감소 반영) − 대출 원리금. 운영·유지비, 보험료, 법인세·부가세는 포함하지 않은 세전 기준입니다.
+        {Number.isFinite(minDscr) && ` 상환 기간 최저 원리금 상환 여력(수익 ÷ 원리금) ${minDscr.toFixed(2)}배.`} 금리·대출 조건은 금융기관 심사에 따라 달라질 수 있습니다.
+        {plan.years.length > horizon && ` 표는 ${horizon}년까지 표시(대출 기간 ${plan.years.length}년).`}
+      </p>
+    </Page>
+  );
+}
+
+// ── 05. Business Overview (SMP/REC) ─────────────────────────────────────────
+
+function BusinessOverviewPage({ data, num }: { data: ProposalData; num: string }) {
+  return (
+    <Page>
+      <SectionTitle num={num} title="태양광 수익구조" sub="SMP & REC Revenue Structure" />
 
       <div className="grid grid-cols-2 gap-6 mb-6">
         <div className="border border-slate-200 rounded-xl p-5">
@@ -739,7 +895,7 @@ function BusinessOverviewPage({ data }: { data: ProposalData }) {
 
 // ── 06. Construction Overview ────────────────────────────────────────────────
 
-function ConstructionPage({ data }: { data: ProposalData }) {
+function ConstructionPage({ data, num }: { data: ProposalData; num: string }) {
   const inverterStr = (() => {
     const kw = data.totalCapacityKw;
     if (kw <= 0) return "-";
@@ -766,7 +922,7 @@ function ConstructionPage({ data }: { data: ProposalData }) {
 
   return (
     <Page>
-      <SectionTitle num="05" title="공사 개요" sub="Construction Overview" />
+      <SectionTitle num={num} title="공사 개요" sub="Construction Overview" />
 
       <div className="grid grid-cols-2 gap-4 mb-3">
         {/* 공사 기본사항 */}
@@ -875,10 +1031,10 @@ function ConstructionPage({ data }: { data: ProposalData }) {
 
 // ── 07. Company Info ──────────────────────────────────────────────────────────
 
-function CompanyInfoPage({ data }: { data: ProposalData }) {
+function CompanyInfoPage({ data, num }: { data: ProposalData; num: string }) {
   return (
     <Page>
-      <SectionTitle num="06" title="시공사 정보" sub="Company Profile" />
+      <SectionTitle num={num} title="시공사 정보" sub="Company Profile" />
 
       <div className="grid grid-cols-2 gap-6">
         {/* 회사 기본정보 */}
@@ -1023,8 +1179,11 @@ export default function ProposalPage() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/company-logo.png" alt="TNE" className="h-6 w-auto object-contain bg-white rounded px-1.5" />
         <span className="text-white text-sm font-semibold flex-1">사업제안서</span>
-        <Link href="/panel-layout" className="text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded hover:bg-slate-700">
-          ← 배치도로
+        <Link
+          href={data.siteType === "land" ? "/site-review" : "/panel-layout"}
+          className="text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded hover:bg-slate-700"
+        >
+          {data.siteType === "land" ? "← 부지 검토로" : "← 배치도로"}
         </Link>
         <button
           onClick={() => setEditMode(v => !v)}
@@ -1049,9 +1208,10 @@ export default function ProposalPage() {
         <ExecutiveSummaryPage data={data} />
         <SystemLayoutPage data={data} />
         <RevenuePage data={data} />
-        <BusinessOverviewPage data={data} />
-        <ConstructionPage data={data} />
-        <CompanyInfoPage data={data} />
+        {calcLoanPlan(data) && <FinancePage data={data} />}
+        <BusinessOverviewPage data={data} num={calcLoanPlan(data) ? "05" : "04"} />
+        <ConstructionPage data={data} num={calcLoanPlan(data) ? "06" : "05"} />
+        <CompanyInfoPage data={data} num={calcLoanPlan(data) ? "07" : "06"} />
       </div>
 
       <style>{`

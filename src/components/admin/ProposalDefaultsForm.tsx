@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { FACTORY_PROPOSAL_DEFAULTS, type ProposalDefaults } from "@/lib/proposalData";
+import { FACTORY_PROPOSAL_DEFAULTS, LOAN_METHOD_LABEL, type LoanMethod, type ProposalDefaults } from "@/lib/proposalData";
 
 type Form = Record<keyof ProposalDefaults, string>;
 
@@ -119,8 +119,35 @@ export default function ProposalDefaultsForm() {
           <NumField label="공사 단가" unit="만원/kW" value={form.constructionUnitPriceWan} onChange={v => set("constructionUnitPriceWan", v)} step="1" />
         </Group>
         <Group title="발전 조건">
-          <NumField label="일평균 일조시간" unit="h/일" value={form.peakSunHours} onChange={v => set("peakSunHours", v)} step="0.1" />
+          <NumField label="일평균 일조시간 (기준값)" unit="h/일" value={form.peakSunHours} onChange={v => set("peakSunHours", v)} step="0.1" />
           <NumField label="시스템 효율" unit="%" value={form.systemEfficiency} onChange={v => set("systemEfficiency", v)} step="1" />
+        </Group>
+        <Group title="금융 조건" note="'대출 적용'을 켜면 새 제안서에 금융 조건·현금흐름 장이 들어갑니다">
+          <label className="block col-span-2">
+            <span className="flex items-center gap-2 text-[13px] text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.loanOn === "true"}
+                onChange={e => set("loanOn", String(e.target.checked))}
+                className="w-4 h-4 accent-[#0b1b33]"
+              />
+              새 제안서에 대출 조건 기본 적용
+            </span>
+          </label>
+          <NumField label="대출 비율" unit="% (사업비)" value={form.loanRatio} onChange={v => set("loanRatio", v)} step="1" />
+          <NumField label="연 금리" unit="%" value={form.loanRate} onChange={v => set("loanRate", v)} step="0.01" />
+          <NumField label="거치 기간" unit="년" value={form.loanGraceYears} onChange={v => set("loanGraceYears", v)} step="1" />
+          <NumField label="상환 기간" unit="년" value={form.loanYears} onChange={v => set("loanYears", v)} step="1" />
+          <label className="block">
+            <span className="block text-[12px] text-slate-500 mb-1.5">상환 방식</span>
+            <select value={form.loanMethod} onChange={e => set("loanMethod", e.target.value)} className="input">
+              {(Object.keys(LOAN_METHOD_LABEL) as LoanMethod[]).map(m => (
+                <option key={m} value={m}>
+                  {LOAN_METHOD_LABEL[m]}
+                </option>
+              ))}
+            </select>
+          </label>
         </Group>
         <Group title="회사 정보" note="제안서 표지·마지막 장에 표시">
           <TextField label="회사명" value={form.companyName} onChange={v => set("companyName", v)} />

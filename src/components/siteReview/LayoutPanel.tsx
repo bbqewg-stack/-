@@ -16,6 +16,7 @@ import {
 } from "@/lib/siteReview/autoLayout";
 import type { ReviewParcel } from "@/lib/siteReview/types";
 import type { ShadeMap } from "@/lib/siteReview/shadeMap";
+import { fetchRoads } from "@/lib/siteReview/roads";
 
 export const LAYOUT_PANEL_W = 400;
 const NAVY = "#0b1b33";
@@ -64,7 +65,8 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
     setRunning(true);
     setError("");
     try {
-      onResult(await runAutoLayout(parcels, o, { shade }));
+      const roads = o.roadOn ? await fetchRoads(parcels) : [];
+      onResult(await runAutoLayout(parcels, o, { shade, roads }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "배치 계산 실패");
     } finally {
@@ -212,6 +214,15 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           >
             <Num v={o.shadeLimit} onChange={v => set({ shadeLimit: v })} min={1} max={50} unit="% 이상" disabled={!o.shadeOn} />
           </Toggle>
+          <Toggle
+            on={o.roadOn}
+            onChange={v => set({ roadOn: v })}
+            color={EXCLUDE_COLORS.road}
+            label="실제 도로"
+            hint="지목과 무관한 농로·소로·임도 (수치지형도 도로선 폭 + 양옆 여유)"
+          >
+            <Num v={o.roadMargin} onChange={v => set({ roadMargin: v })} min={0} max={10} step={0.5} unit="m 여유" disabled={!o.roadOn} />
+          </Toggle>
           <Toggle on={o.waterOn} onChange={v => set({ waterOn: v })} label="공공 지목 필지" hint="도로·구거·하천·제방·유지·철도 지목은 배치에서 뺌" />
 
           {/* 필지별 포함/제외 */}
@@ -327,6 +338,11 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
               {result.excluded.shade > 0 && (
                 <ExcludeLine color={EXCLUDE_COLORS.shade}>
                   음영 손실 {result.options.shadeLimit}% 이상 제외 {fmt(result.excluded.shade)}㎡
+                </ExcludeLine>
+              )}
+              {(result.excluded.road ?? 0) > 0 && (
+                <ExcludeLine color={EXCLUDE_COLORS.road}>
+                  실제 도로(폭 + 양옆 {result.options.roadMargin}m) 제외 {fmt(result.excluded.road)}㎡ — 수치지형도 기준, 최근 개설 도로는 빠질 수 있음
                 </ExcludeLine>
               )}
               {result.excluded.parcels.length > 0 && (

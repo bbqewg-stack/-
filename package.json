@@ -14,6 +14,7 @@
   "dependencies": {
     "@turf/boolean-intersects": "^7.5.1",
     "@turf/buffer": "^7.5.1",
+    "@turf/difference": "^7.5.1",
     "@turf/helpers": "^7.5.1",
     "@turf/point-to-polygon-distance": "^7.5.1",
     "@turf/union": "^7.5.1",

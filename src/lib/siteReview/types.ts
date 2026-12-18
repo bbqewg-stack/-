@@ -41,3 +41,15 @@ export interface MapOverlay {
   bounds: [number, number, number, number];
   opacity: number;
 }
+
+/** 실제 도로 중심선 (국토지리정보원 1:5,000 수치지형도 도로중심선 — 지목과 무관하게 농로·소로·임도 포함) */
+export interface RoadLine {
+  /** 경위도 선 (여러 조각이면 여러 개) */
+  lines: [number, number][][];
+  /** 도로 폭(m) — 자료에 없으면 0 */
+  width: number;
+  name: string;
+  /** 수치지형도 도로 구분·포장 코드 (참고) */
+  kind: string;
+  pave: string;
+}
