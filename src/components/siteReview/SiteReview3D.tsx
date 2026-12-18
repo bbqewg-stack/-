@@ -332,9 +332,14 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
         pitch: PITCH,
         bearing: BEARING,
         maxPitch: 80,
-        // 오른쪽 드래그 회전·기울기 속도 (기본 0.8 / -0.5 → 천천히)
-        rotateSpeed: 0.3,
-        pitchSpeed: -0.22,
+        // 오른쪽 드래그 회전: 기본 '원형' 방식은 화면 중심 아래에서 반대로 돌고 중심 근처에서 각도가 튐
+        // → '직선' 방식(좌우 이동량만큼 일정하게 회전)으로
+        dragRotate: { around: "center", movement: "linear" },
+        // 회전·기울기 속도 (기본 0.8 / -0.5 → 천천히)
+        rotateSpeed: 0.2,
+        pitchSpeed: -0.15,
+        // 북쪽 근처(기본 7°)에서 정북으로 갑자기 붙는 동작 끔
+        bearingSnap: 0,
         attributionControl: { compact: true },
       });
       mapRef.current = map;
