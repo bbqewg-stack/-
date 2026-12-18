@@ -205,7 +205,16 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
       map.setPaintProperty(`ov-${o.id}`, "raster-opacity", o.opacity);
     }
     overlayIds.current = list.map(o => o.id);
-    map.setPaintProperty("parcels-fill", "fill-opacity", list.length ? 0.04 : ["case", ["==", ["get", "selected"], 1], 0.6, 0.42]);
+    syncParcelDim();
+  };
+
+  // 경사도·음영 이미지나 배치 모듈이 있으면 필지 바탕을 흐리게 (모듈을 덮지 않게)
+  const syncParcelDim = () => {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const { overlays, layout } = dataRef.current;
+    const dim = overlays.length > 0 || !!layout?.blocks.length;
+    map.setPaintProperty("parcels-fill", "fill-opacity", dim ? 0.04 : ["case", ["==", ["get", "selected"], 1], 0.6, 0.42]);
   };
 
   // ── 초기화 ──
@@ -449,6 +458,7 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
 
   useEffect(() => {
     syncData();
+    syncParcelDim();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parcels, neighbors, showNeighbors, selectedId, setback, buildings, layout]);
 

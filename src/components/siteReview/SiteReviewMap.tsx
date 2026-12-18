@@ -341,7 +341,8 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
   }
 
   // ── 대상 필지 렌더 ──
-  const dimParcels = overlays.length > 0;
+  // 경사도·음영 이미지나 배치 모듈이 있으면 필지 바탕을 흐리게 (모듈을 덮지 않게)
+  const dimParcels = overlays.length > 0 || !!layout?.blocks.length;
   useEffect(() => {
     const render = () => {
       const L = LRef.current, tl = targetLayerRef.current, ll = targetLabelRef.current;
@@ -349,7 +350,7 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       tl.clearLayers();
       ll.clearLayers();
       polyById.current.clear();
-      const dim = overlaysRef.current.length > 0;
+      const dim = dimParcels;
       for (const p of parcels) {
         if (p.status !== "done" || !p.geometry || !p.verdict) continue;
         const st = VERDICT_STYLE[p.verdict];
