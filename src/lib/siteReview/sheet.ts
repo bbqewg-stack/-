@@ -5,7 +5,7 @@
 import titleBlock from "./titleBlock.json";
 import { toTm, zoneForLon, type TmZone } from "./tm";
 import { clipRing } from "./dxf";
-import { blockGeometry, layoutModules, TERRAIN_MODE_LABEL, type LayoutResult } from "./autoLayout";
+import { blockGeometry, layoutModules, type LayoutResult } from "./autoLayout";
 import { inverterMix } from "@/lib/inverters";
 import type { GeoGeometry, NeighborParcel, ReviewParcel } from "./types";
 
@@ -364,7 +364,7 @@ export function buildSheet(input: SheetInput): Sheet {
     const z0 = layout.zones.find(z => z.blocks > 0);
     const pitch = (z0?.pitchMin ?? 0) / 1000;
     const beta = o.terrain === "plane" ? z0?.planeNs ?? 0 : 0;
-    text(px0, y, 3.2, `단면 — 앞뒤 간격 (남측 끝 기준)${beta ? `, 지반 ${beta >= 0 ? "역경사" : "남향"} ${Math.abs(beta).toFixed(1)}°` : ""}`, { color: SUB, bold: true, layer: "SHEET_DETAIL" });
+    text(px0, y, 3.2, "단면 — 앞뒤 간격 (남측 끝 기준)", { color: SUB, bold: true, layer: "SHEET_DETAIL" });
     const clear = 1.0; // 앞쪽 지상고 (개념)
     const spanM = pitch + g.d + 1.2;
     const fs = Math.min(150 / spanM, 12);
@@ -413,35 +413,6 @@ export function buildSheet(input: SheetInput): Sheet {
     text(lx + 18, ly, 3.3, lab, { layer: "SHEET_LEGEND" });
   });
   y -= Math.ceil(legend.length / 2) * 8 + 8;
-
-  // 설계 조건 — 패널 아래쪽에 붙임
-  {
-    const lines = 5 + 2; // 대략 줄 수 (줄바꿈 여유)
-    const need = 4 + 2 + lines * 6.4;
-    y = Math.min(y, AREA.y0 + 8 + need);
-  }
-  section("설계 조건");
-  y -= 2;
-  const notes = [
-    `그림자 기준: 설계 태양 고도 ${o.sunAlt}°에서 앞줄 그림자가 뒷줄에 닿지 않는 간격 (${fmt(o.pitchStep)}mm 단위 올림)`,
-    `지형 처리: ${TERRAIN_MODE_LABEL[o.terrain]}` +
-      (o.terrain === "plane"
-        ? ` — ${layout.zones
-            .filter(z => z.planeNs !== undefined)
-            .map(z => `${layout.zones.length > 1 ? `${String.fromCharCode(65 + z.index)} ` : ""}남북 ${z.planeNs! >= 0 ? "역경사" : "남향"} ${Math.abs(z.planeNs!).toFixed(1)}°`)
-            .join(", ")}`
-        : ""),
-    `원지형 남북 역경사 ${o.reverseLimit}° 이상 구간은 배치 제외 (약 10m 범위 평균)`,
-    `표고 자료: ${layout.precise ? "국토지리정보원 1:5,000 등고선 기반 정밀 표고" : "30m 지형자료"}`,
-    "본 도면은 사업 검토용 자동 배치도로, 실시설계 시 현황 측량 기준으로 재검토 필요",
-  ];
-  for (const nt of notes) {
-    for (const ln of wrap(nt, 46)) {
-      text(px0 + 2, y - 3, 3, ln, { color: SUB, layer: "SHEET_NOTE" });
-      y -= 5.2;
-    }
-    y -= 1.2;
-  }
 
   // ── 3) 회사 도각 + 표제란 채우기 ──
   const tb = titleBlock as unknown as TitleBlockJson;
@@ -497,22 +468,4 @@ function centroidOf(r: Pt[]): Pt | null {
 
 function inBox(p: Pt, b: { x0: number; y0: number; x1: number; y1: number }, m: number) {
   return p[0] > b.x0 + m && p[0] < b.x1 - m && p[1] > b.y0 + m && p[1] < b.y1 - m;
-}
-
-/** 글자 수 기준 줄바꿈 (한글 1, 영숫자 0.55 폭) */
-function wrap(s: string, max: number): string[] {
-  const out: string[] = [];
-  let cur = "", w = 0;
-  for (const word of s.split(/(\s+)/)) {
-    const ww = [...word].reduce((a, ch) => a + (/[ㄱ-힝]/.test(ch) ? 1 : 0.55), 0);
-    if (w + ww > max && cur.trim()) {
-      out.push(cur.trim());
-      cur = "";
-      w = 0;
-    }
-    cur += word;
-    w += ww;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
 }
