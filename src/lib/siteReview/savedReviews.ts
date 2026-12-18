@@ -12,6 +12,8 @@ export interface SavedReviewOptions {
   setbackDist: number;
   /** 자동 배치 조건 (배치를 실행한 상태로 저장했을 때만) — 불러오면 조회 후 배치까지 재실행 */
   layout?: LayoutOptions;
+  /** 직접 맞춘 지적 위치 보정 (m, 동·북 +) — 없으면 불러올 때 자동 추정 */
+  cadShift?: { dx: number; dy: number };
 }
 
 export interface SavedReviewSummary {

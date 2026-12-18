@@ -9,6 +9,8 @@ import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedRev
 import RecentSearches, { useRecentSearches } from "@/components/siteReview/RecentSearches";
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
 import SheetExport from "@/components/siteReview/SheetExport";
+import CadShiftPanel from "@/components/siteReview/CadShiftPanel";
+import CadCompareKakao from "@/components/siteReview/CadCompareKakao";
 import { openProposal, proposalFromLayout } from "@/lib/siteReview/proposalFromLayout";
 import { fetchRoads } from "@/lib/siteReview/roads";
 import { estimateSiteSunHours, layoutCenter, type SiteSunHours } from "@/lib/siteReview/siteSunHours";
@@ -24,6 +26,7 @@ import { LOSS_CLASSES, shadeAt, WINTER_CLASSES, type ShadeMap, type ShadeMetric 
 import { parseParcelText } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
+import { describeShift, estimateCadastralShift, fetchRoadsInBox, isZeroShift, shiftParcels, shiftNeighbors, ZERO_SHIFT, type CadShift, type CadShiftSource, type ShiftEstimate } from "@/lib/siteReview/cadastralShift";
 import { GROUP_COLORS, type GeoGeometry, type MapOverlay, type NeighborParcel, type ReviewParcel } from "@/lib/siteReview/types";
 
 const CONCURRENCY = 4;
@@ -33,6 +36,40 @@ const PY = 0.3025;
 const LAST_INPUT_KEY = "site_review_last_input";
 
 type Filter = "전체" | Verdict | "오류";
+
+interface CadState {
+  shift: CadShift;
+  source: CadShiftSource;
+  status: "idle" | "checking" | "done" | "error";
+  estimate?: ShiftEstimate;
+}
+
+/** 지적 어긋남 추정: 가장 넓은 묶음 주변 250m의 도로 필지와 수치지형도 도로선을 맞춰 봄 (원래 좌표 기준) */
+async function estimateShiftFor(done: ReviewParcel[]): Promise<ShiftEstimate | null> {
+  const byGroup = new Map<number, ReviewParcel[]>();
+  for (const p of done) if (p.geometry) byGroup.set(p.group, [...(byGroup.get(p.group) ?? []), p]);
+  const area = (l: ReviewParcel[]) => l.reduce((a, p) => a + (p.landChar?.area ?? 0), 0);
+  const site = [...byGroup.values()].sort((a, b) => area(b) - area(a))[0];
+  if (!site) return null;
+  let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+  for (const p of site) {
+    const b = geometryBounds(p.geometry!);
+    minx = Math.min(minx, b.minx); miny = Math.min(miny, b.miny);
+    maxx = Math.max(maxx, b.maxx); maxy = Math.max(maxy, b.maxy);
+  }
+  const m = 250, lat = (miny + maxy) / 2;
+  const dLat = m / 110950, dLng = m / (110950 * Math.cos((lat * Math.PI) / 180));
+  const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
+  // 너무 넓은 묶음은 중심 주변만 (API 범위 제한)
+  const hw = Math.min((maxx - minx) / 2 + dLng, 0.028), hh = Math.min((maxy - miny) / 2 + dLat, 0.023);
+  const bbox = [cx - hw, cy - hh, cx + hw, cy + hh].map(n => n.toFixed(6)).join(",");
+  const [nb, roads] = await Promise.all([
+    fetch(`/api/site-review/neighbors?bbox=${bbox}`).then(r => r.json()).catch(() => null),
+    fetchRoadsInBox([{ type: "Polygon", coordinates: [[[cx - hw, cy - hh], [cx + hw, cy - hh], [cx + hw, cy + hh], [cx - hw, cy + hh], [cx - hw, cy - hh]]] }]),
+  ]);
+  if (!nb?.ok || !roads) return null;
+  return estimateCadastralShift(nb.features as NeighborParcel[], site, roads);
+}
 
 interface Resolution {
   status: "loading" | "ok" | "ambiguous" | "none";
@@ -69,8 +106,16 @@ function parcelPoint(p: ReviewParcel): SolarPoint | null {
 
 export default function SiteReviewPage() {
   const [input, setInput] = useState("");
-  const [parcels, setParcels] = useState<ReviewParcel[]>([]);
-  const [neighbors, setNeighbors] = useState<NeighborParcel[]>([]);
+  // 조회한 그대로의 필지 (연속지적도 원래 좌표) — 화면·분석에는 아래 지적 위치 보정을 적용한 parcels를 씀
+  const [rawParcels, setParcels] = useState<ReviewParcel[]>([]);
+  const [rawNeighbors, setNeighbors] = useState<NeighborParcel[]>([]);
+  // ── 지적 위치 보정: 연속지적도가 위성사진·지형과 어긋난 곳(지적 불부합)은 필지 전체를 평행 이동 ──
+  const [cad, setCad] = useState<CadState>({ shift: ZERO_SHIFT, source: "none", status: "idle" });
+  const cadShift = cad.shift;
+  const parcels = useMemo(() => shiftParcels(rawParcels, cadShift), [rawParcels, cadShift]);
+  const neighbors = useMemo(() => shiftNeighbors(rawNeighbors, cadShift), [rawNeighbors, cadShift]);
+  /** 이번 조회의 보정값이 정해지면 풀리는 약속 (저장된 부지의 자동 배치가 기다림) */
+  const cadReadyRef = useRef<Promise<CadShift>>(Promise.resolve(ZERO_SHIFT));
   const [neighborState, setNeighborState] = useState<"idle" | "loading" | "done" | "error">("idle");
   // 주변 필지 반경 (지도 표시·CAD 검토 범위 공통)
   const [radius, setRadius] = useState(DEFAULT_NEIGHBOR_RADIUS);
@@ -214,7 +259,7 @@ export default function SiteReviewPage() {
   // ── 경사도 (조회가 끝나면 자동 계산 → 결과표·상세에 표시, 지도 색상은 버튼으로) ──
   const [slopeOn, setSlopeOn] = useState(false);
   const [slopeLimit, setSlopeLimit] = useState(DEFAULT_SLOPE_LIMIT);
-  const slopeKey = running ? "" : parcels.filter(p => p.status === "done").map(p => p.id).join(",");
+  const slopeKey = running ? "" : parcels.filter(p => p.status === "done").map(p => p.id).join(",") + `@${cadShift.dx},${cadShift.dy}`;
   const [slopeData, setSlopeData] = useState<{ key: string; a: SlopeAnalysis | null; error?: boolean }>({ key: "", a: null });
   useEffect(() => {
     if (!slopeKey) return;
@@ -333,7 +378,8 @@ export default function SiteReviewPage() {
 
   // ── 조회 실행 ──
   // text·regionMap: 저장된 부지를 불러와 바로 조회할 때 (상태 갱신을 기다리지 않도록 직접 전달)
-  const run = useCallback(async (text: string = input, regionMap?: Record<string, string>) => {
+  // presetCad: 저장된 부지에 직접 맞춘 보정값이 있으면 자동 추정 대신 그 값
+  const run = useCallback(async (text: string = input, regionMap?: Record<string, string>, presetCad?: CadShift) => {
     const parsed = parseParcelText(text);
     const list: ReviewParcel[] = parsed.flatMap(g => {
       const region = regionMap?.[g.region] ?? resolvedRegion(g.region);
@@ -351,6 +397,9 @@ export default function SiteReviewPage() {
     setLayoutResult(null);
     setLastShade(null);
     setParcels(list);
+    setCad({ shift: ZERO_SHIFT, source: "none", status: "idle" });
+    let resolveCad: (s: CadShift) => void = () => {};
+    cadReadyRef.current = new Promise<CadShift>(r => (resolveCad = r));
 
     const results = new Map<string, ReviewParcel>();
     let cursor = 0;
@@ -400,6 +449,28 @@ export default function SiteReviewPage() {
     setFitToken(t => t + 1);
     const done = [...results.values()].filter(p => p.status === "done");
     loadNeighbors(done, runId);
+    // 지적 위치 보정: 직접 맞춘 값이 저장돼 있으면 그대로, 아니면 도로 기준 자동 추정 (확실할 때만 적용)
+    if (presetCad) {
+      setCad({ shift: presetCad, source: isZeroShift(presetCad) ? "none" : "manual", status: "done" });
+      if (!isZeroShift(presetCad)) setFitToken(t => t + 1);
+      resolveCad(presetCad);
+    } else if (done.length) {
+      setCad(c => ({ ...c, status: "checking" }));
+      estimateShiftFor(done)
+        .catch(() => null)
+        .then(est => {
+          if (runIdRef.current !== runId) return;
+          const shift = est?.shift ?? ZERO_SHIFT;
+          if (!isZeroShift(shift)) {
+            // 보정 전 좌표로 만든 결과는 무효
+            setLayoutResult(null);
+            setLastShade(null);
+            setFitToken(t => t + 1);
+          }
+          setCad({ shift, source: est?.shift ? "auto" : "none", status: est ? "done" : "error", estimate: est ?? undefined });
+          resolveCad(shift);
+        });
+    } else resolveCad(ZERO_SHIFT);
     if (done.length) {
       const first = list.find(p => results.get(p.id)?.status === "done") ?? done[0];
       recordRecent({
@@ -470,6 +541,18 @@ export default function SiteReviewPage() {
     setShadeInfo(null);
   };
 
+  // 지적 위치를 직접 맞춤 — 옛 좌표로 만든 배치·음영 결과는 지움 (경사도는 키가 바뀌어 자동 재계산)
+  const [cadOpen, setCadOpen] = useState(false);
+  const [cadCompare, setCadCompare] = useState(false);
+  const changeCadShift = (shift: CadShift) => {
+    setCad(c => ({ ...c, shift, source: "manual", status: "done" }));
+    setLayoutResult(null);
+    setLastShade(null);
+    setSunRays(null);
+    setSolarOverlays([]);
+    setShadeInfo(null);
+  };
+
   const pickSolarPoint = (lat: number, lng: number) => {
     setSolarPoint({ lat, lng, label: `지정 지점 · ${lat.toFixed(5)}, ${lng.toFixed(5)}` });
     setSolarPicking(false);
@@ -478,7 +561,7 @@ export default function SiteReviewPage() {
   const changeRadius = (r: number) => {
     setRadius(r);
     radiusRef.current = r;
-    const done = parcels.filter(p => p.status === "done");
+    const done = rawParcels.filter(p => p.status === "done"); // 조회 범위는 원래 좌표 기준 (받은 뒤 보정 적용)
     if (done.length && !running) {
       setNeighbors([]);
       loadNeighbors(done, runIdRef.current);
@@ -495,7 +578,17 @@ export default function SiteReviewPage() {
     }
     return {
       input_text: lastRunInput,
-      options: { regions, radius, slopeLimit, slopeOn, setbackOn, setbackDist, ...(layoutResult ? { layout: layoutResult.options } : {}) },
+      options: {
+        regions,
+        radius,
+        slopeLimit,
+        slopeOn,
+        setbackOn,
+        setbackDist,
+        ...(layoutResult ? { layout: layoutResult.options } : {}),
+        // 직접 맞춘 지적 보정만 저장 (자동 보정은 불러올 때 다시 추정)
+        ...(cad.source === "manual" ? { cadShift: cad.shift } : {}),
+      },
       summary: {
         parcels: stats.done,
         area: stats.area,
@@ -505,7 +598,7 @@ export default function SiteReviewPage() {
         ...(layoutResult ? { layoutModules: layoutResult.modules, layoutKw: layoutResult.kw } : {}),
       },
     };
-  }, [running, lastRunInput, stats, groups, radius, slopeLimit, slopeOn, setbackOn, setbackDist, layoutResult]);
+  }, [running, lastRunInput, stats, groups, radius, slopeLimit, slopeOn, setbackOn, setbackDist, layoutResult, cad]);
   const defaultSaveName = useMemo(() => {
     const g = groups[0];
     if (!g) return "";
@@ -548,13 +641,15 @@ export default function SiteReviewPage() {
       setLayoutOpen(false);
     }
     setInput(item.input_text);
-    const done = await run(item.input_text, o.regions ?? {});
+    const done = await run(item.input_text, o.regions ?? {}, o.cadShift);
     if (!o.layout || !done?.length) return;
     setLayoutAutoRunning(true);
     try {
+      // 지적 위치 보정이 정해진 뒤 보정된 필지로 배치
+      const site = shiftParcels(done, await cadReadyRef.current);
       const lo = normalizeLayoutOptions(o.layout);
-      const roads = lo.roadOn ? await fetchRoads(done) : [];
-      setLayoutResult(await runAutoLayout(done, lo, { roads }));
+      const roads = lo.roadOn ? await fetchRoads(site) : [];
+      setLayoutResult(await runAutoLayout(site, lo, { roads }));
     } catch {
       // 실패하면 패널에서 다시 실행
     } finally {
@@ -604,7 +699,7 @@ export default function SiteReviewPage() {
 
   const exportDxf = () => {
     const region = [...new Set(groups.map(g => g.region))].join(" · ");
-    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}`, radius, setback, buildings, layoutResult);
+    const { content } = buildDxf(parcels, neighbors, `태양광 부지 검토도 — ${region}${isZeroShift(cadShift) ? "" : ` (지적 위치 보정 ${describeShift(cadShift)} 적용)`}`, radius, setback, buildings, layoutResult);
     const url = URL.createObjectURL(new Blob([content], { type: "application/dxf" }));
     const a = document.createElement("a");
     a.href = url;
@@ -985,6 +1080,26 @@ export default function SiteReviewPage() {
                 </svg>
                 지번
               </MapButton>
+              <button
+                onClick={() => setCadOpen(v => !v)}
+                disabled={!stats.done}
+                title="연속지적도가 위성사진(실제 땅)과 어긋난 곳은 필지를 옮겨 맞춥니다"
+                className={`h-8 px-3 rounded-md text-[12px] font-medium shadow-lg ring-1 backdrop-blur flex items-center transition-colors disabled:opacity-50 ${
+                  !isZeroShift(cadShift) ? "bg-amber-500 text-white ring-amber-500 hover:bg-amber-600" : cadOpen ? "bg-[#0b1b33] text-white ring-black/5" : "bg-white/95 text-slate-700 ring-black/5 hover:bg-white"
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-1.5">
+                  <path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M21 12l-3-3M21 12l-3 3" />
+                </svg>
+                지적 보정
+                {cad.status === "checking" && <span className="ml-1.5 opacity-60">확인 중</span>}
+                {cad.status !== "checking" && !isZeroShift(cadShift) && (
+                  <span className="ml-1.5 tabular-nums">
+                    {cad.source === "auto" ? "자동 " : ""}
+                    {describeShift(cadShift)}
+                  </span>
+                )}
+              </button>
               <label
                 className="h-8 flex items-center gap-1 rounded-md bg-white/95 shadow-lg ring-1 ring-black/5 pl-2.5 pr-1 text-[12px] text-slate-500"
                 title="주변 필지 표시 범위 — CAD(DXF) 내보내기 검토 범위에도 같이 적용됩니다"
@@ -1135,6 +1250,33 @@ export default function SiteReviewPage() {
               </>
               )}
             </div>
+
+            {cadOpen && stats.done > 0 && (
+              <CadShiftPanel
+                shift={cadShift}
+                source={cad.source}
+                status={cad.status}
+                estimate={cad.estimate}
+                onChange={changeCadShift}
+                onClose={() => setCadOpen(false)}
+                onCompare={() => {
+                  setCadOpen(false);
+                  setCadCompare(true);
+                }}
+              />
+            )}
+            {cadCompare && stats.done > 0 && (
+              <CadCompareKakao
+                parcels={rawParcels}
+                neighbors={rawNeighbors}
+                shift={cadShift}
+                source={cad.source}
+                status={cad.status}
+                estimate={cad.estimate}
+                onChange={changeCadShift}
+                onClose={() => setCadCompare(false)}
+              />
+            )}
 
             {/* 범례 */}
             <div className="absolute bottom-8 left-4 z-[500] rounded-md bg-white/95 backdrop-blur shadow-lg ring-1 ring-black/5 px-3 py-2.5 text-[11px] text-slate-600 space-y-1.5">
