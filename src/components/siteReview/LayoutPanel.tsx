@@ -3,7 +3,6 @@
 import { useState } from "react";
 import {
   blockGeometry,
-  DEFAULT_LAYOUT_OPTIONS,
   LAYOUT_MODULES,
   pitchFor,
   runAutoLayout,
@@ -29,15 +28,20 @@ interface Props {
   parcels: ReviewParcel[];
   result: LayoutResult | null;
   onResult: (r: LayoutResult | null) => void;
+  /** 배치 조건 — 화면(부지 저장)과 공유 */
+  options: LayoutOptions;
+  onOptions: (o: LayoutOptions) => void;
+  /** 저장된 부지를 불러와 자동으로 배치 중 */
+  autoRunning?: boolean;
   onClose: () => void;
   onExportDxf: () => void;
 }
 
-export default function LayoutPanel({ parcels, result, onResult, onClose, onExportDxf }: Props) {
-  const [o, setO] = useState<LayoutOptions>(result?.options ?? DEFAULT_LAYOUT_OPTIONS);
-  const [busy, setBusy] = useState(false);
+export default function LayoutPanel({ parcels, result, onResult, options: o, onOptions, autoRunning, onClose, onExportDxf }: Props) {
+  const [running, setRunning] = useState(false);
+  const busy = running || !!autoRunning;
   const [error, setError] = useState("");
-  const set = (p: Partial<LayoutOptions>) => setO(prev => ({ ...prev, ...p }));
+  const set = (p: Partial<LayoutOptions>) => onOptions({ ...o, ...p });
 
   const g = blockGeometry(o);
   const [flatRaw, flatPitch] = pitchFor(o, 0);
@@ -45,14 +49,14 @@ export default function LayoutPanel({ parcels, result, onResult, onClose, onExpo
   const stale = result && JSON.stringify(result.options) !== JSON.stringify(o);
 
   const run = async () => {
-    setBusy(true);
+    setRunning(true);
     setError("");
     try {
       onResult(await runAutoLayout(parcels, o));
     } catch (e) {
       setError(e instanceof Error ? e.message : "배치 계산 실패");
     } finally {
-      setBusy(false);
+      setRunning(false);
     }
   };
 
@@ -117,6 +121,12 @@ export default function LayoutPanel({ parcels, result, onResult, onClose, onExpo
               onChange={e => set({ module: LAYOUT_MODULES.find(m => m.label === e.target.value) ?? o.module })}
               className="h-7 rounded border border-slate-300 px-1.5 text-[12.5px] bg-white"
             >
+              {/* 저장 당시 모듈이 지금 목록에 없어도 그대로 보이게 */}
+              {!LAYOUT_MODULES.some(m => m.label === o.module.label) && (
+                <option value={o.module.label}>
+                  {o.module.label} ({o.module.length}×{o.module.width})
+                </option>
+              )}
               {LAYOUT_MODULES.map(m => (
                 <option key={m.label} value={m.label}>
                   {m.label} ({m.length}×{m.width})

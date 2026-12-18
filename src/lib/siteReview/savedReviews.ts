@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import type { LayoutOptions } from "./autoLayout";
 
 /** 저장된 부지 검토 — 결과가 아니라 "다시 조회하는 데 필요한 입력"을 저장 (토지 정보는 조회 때마다 최신으로) */
 export interface SavedReviewOptions {
@@ -9,6 +10,8 @@ export interface SavedReviewOptions {
   slopeOn: boolean;
   setbackOn: boolean;
   setbackDist: number;
+  /** 자동 배치 조건 (배치를 실행한 상태로 저장했을 때만) — 불러오면 조회 후 배치까지 재실행 */
+  layout?: LayoutOptions;
 }
 
 export interface SavedReviewSummary {
@@ -17,6 +20,9 @@ export interface SavedReviewSummary {
   ok: number;
   review: number;
   block: number;
+  /** 자동 배치 결과 요약 */
+  layoutModules?: number;
+  layoutKw?: number;
 }
 
 export interface SavedReview {

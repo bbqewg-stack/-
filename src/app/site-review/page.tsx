@@ -7,7 +7,7 @@ import SiteReview3D, { type SiteReview3DHandle } from "@/components/siteReview/S
 import SolarPanel, { SOLAR_PANEL_W, type SolarPoint } from "@/components/siteReview/SolarPanel";
 import SavedReviews, { type SavePayload } from "@/components/siteReview/SavedReviews";
 import LayoutPanel from "@/components/siteReview/LayoutPanel";
-import type { LayoutResult } from "@/lib/siteReview/autoLayout";
+import { DEFAULT_LAYOUT_OPTIONS, runAutoLayout, type LayoutOptions, type LayoutResult } from "@/lib/siteReview/autoLayout";
 import type { SavedReview } from "@/lib/siteReview/savedReviews";
 import type { SunRaysData } from "@/components/siteReview/sunRaysLayer";
 import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_DISTANCES, type RawBuilding } from "@/lib/siteReview/setback";
@@ -239,6 +239,8 @@ export default function SiteReviewPage() {
   // ── 규칙 자동 배치 ──
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [layoutResult, setLayoutResult] = useState<LayoutResult | null>(null);
+  const [layoutOptions, setLayoutOptions] = useState<LayoutOptions>(DEFAULT_LAYOUT_OPTIONS);
+  const [layoutAutoRunning, setLayoutAutoRunning] = useState(false);
   const baseOverlays = solarOverlays.length ? solarOverlays : slopeOverlays;
   const overlays = useMemo(
     () => (layoutOpen && layoutResult?.overlay ? [...baseOverlays, layoutResult.overlay] : baseOverlays),
@@ -309,7 +311,7 @@ export default function SiteReviewPage() {
       const region = regionMap?.[g.region] ?? resolvedRegion(g.region);
       return g.parcels.map(p => ({ ...p, region, address: `${region} ${p.jibun}`.trim(), status: "pending" as const }));
     });
-    if (list.length === 0) return;
+    if (list.length === 0) return null;
 
     const runId = ++runIdRef.current;
     setLastRunInput(text);
@@ -364,10 +366,12 @@ export default function SiteReviewPage() {
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    if (runIdRef.current !== runId) return;
+    if (runIdRef.current !== runId) return null;
     setRunning(false);
     setFitToken(t => t + 1);
-    loadNeighbors([...results.values()].filter(p => p.status === "done"), runId);
+    const done = [...results.values()].filter(p => p.status === "done");
+    loadNeighbors(done, runId);
+    return done;
   }, [input, loadNeighbors, resolvedRegion]);
 
   const selectParcel = (id: string | null) => {
@@ -452,10 +456,17 @@ export default function SiteReviewPage() {
     }
     return {
       input_text: lastRunInput,
-      options: { regions, radius, slopeLimit, slopeOn, setbackOn, setbackDist },
-      summary: { parcels: stats.done, area: stats.area, ok: stats.ok, review: stats.review, block: stats.block },
+      options: { regions, radius, slopeLimit, slopeOn, setbackOn, setbackDist, ...(layoutResult ? { layout: layoutResult.options } : {}) },
+      summary: {
+        parcels: stats.done,
+        area: stats.area,
+        ok: stats.ok,
+        review: stats.review,
+        block: stats.block,
+        ...(layoutResult ? { layoutModules: layoutResult.modules, layoutKw: layoutResult.kw } : {}),
+      },
     };
-  }, [running, lastRunInput, stats, groups, radius, slopeLimit, slopeOn, setbackOn, setbackDist]);
+  }, [running, lastRunInput, stats, groups, radius, slopeLimit, slopeOn, setbackOn, setbackDist, layoutResult]);
   const defaultSaveName = useMemo(() => {
     const g = groups[0];
     if (!g) return "";
@@ -463,7 +474,7 @@ export default function SiteReviewPage() {
     return `${dong} ${g.items[0]?.jibun ?? ""}${parcels.length > 1 ? ` 외 ${parcels.length - 1}필지` : ""}`.trim();
   }, [groups, parcels.length]);
 
-  const loadSaved = (item: SavedReview) => {
+  const loadSaved = async (item: SavedReview) => {
     const o = item.options ?? ({} as SavedReview["options"]);
     if (o.regions) {
       setResolutions(prev => ({
@@ -480,8 +491,27 @@ export default function SiteReviewPage() {
     setSetbackOn(!!o.setbackOn);
     if (o.setbackDist) setSetbackDist(o.setbackDist);
     if (solarOpen) closeSolar();
+    setLayoutResult(null);
+    setLayoutOptions(o.layout ?? DEFAULT_LAYOUT_OPTIONS);
+    if (o.layout) {
+      // 배치까지 저장된 부지: 패널을 열어 두고 조회가 끝나면 같은 조건으로 재배치
+      setMeasureMode("none");
+      setTableOpen(false);
+      setLayoutOpen(true);
+    } else {
+      setLayoutOpen(false);
+    }
     setInput(item.input_text);
-    run(item.input_text, o.regions ?? {});
+    const done = await run(item.input_text, o.regions ?? {});
+    if (!o.layout || !done?.length) return;
+    setLayoutAutoRunning(true);
+    try {
+      setLayoutResult(await runAutoLayout(done, o.layout));
+    } catch {
+      // 실패하면 패널에서 다시 실행
+    } finally {
+      setLayoutAutoRunning(false);
+    }
   };
 
   const exportDxf = () => {
@@ -981,6 +1011,9 @@ export default function SiteReviewPage() {
                 parcels={siteParcels}
                 result={layoutResult}
                 onResult={setLayoutResult}
+                options={layoutOptions}
+                onOptions={setLayoutOptions}
+                autoRunning={layoutAutoRunning}
                 onClose={toggleLayout}
                 onExportDxf={exportDxf}
               />

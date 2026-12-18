@@ -247,6 +247,11 @@ export default function SavedReviews({ payload, defaultName, onLoad }: Props) {
                       <>
                         {item.summary.parcels}필지 · {Math.round(item.summary.area).toLocaleString("ko-KR")}㎡ · 가능 {item.summary.ok}/검토 {item.summary.review}/불가 {item.summary.block}
                         {" · "}
+                        {item.options?.layout && item.summary.layoutKw !== undefined && (
+                          <b className="text-sky-700 font-semibold">
+                            배치 {item.summary.layoutKw.toLocaleString("ko-KR", { maximumFractionDigits: 0 })}kW ({item.options.layout.module.label}) ·{" "}
+                          </b>
+                        )}
                       </>
                     )}
                     {fmtDate(item.updated_at)}
