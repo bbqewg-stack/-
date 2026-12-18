@@ -3,6 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState, useCallback, useImperativeHandle, forwardRef } from "react";
 import { ModuleConfig, ZoneAdjust, calculateModuleLayout } from "@/lib/moduleLayout";
+import type { LeafletMouseEvent, Polygon as LeafletPolygon } from "leaflet";
 
 interface Coord {
   lat: number;
@@ -242,7 +243,6 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
   const [isLoadingParcel, setIsLoadingParcel] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const exclusionPolygonsRef = useRef<PolygonData[]>([]);
   const [exclusionCount, setExclusionCount] = useState(0);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -254,9 +254,7 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
   const [isRectDrawing, setIsRectDrawing] = useState(false);
   const [rectPhase, setRectPhase] = useState(0); // 0=idle,1=P1 set,2=P2 set(preview)
   const rectPhaseRef = useRef(0);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rectP1Ref = useRef<[number, number] | null>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rectP2Ref = useRef<[number, number] | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rectPreviewRef = useRef<any>(null);
@@ -439,8 +437,8 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
   }, [renderModules]);
 
   // Attach drag-to-move behavior to an inclusion polygon
-  const addDragBehavior = useCallback((polygon: any) => {
-    polygon.on('mousedown', function(e: any) {
+  const addDragBehavior = useCallback((polygon: LeafletPolygon) => {
+    polygon.on("mousedown", function (e: LeafletMouseEvent) {
       if (!isDragModeRef.current) return;
       const map = mapInstanceRef.current;
       const L = leafletRef.current;
@@ -452,7 +450,7 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
       const startCoords = polygonsRef.current[zoneIndex].coords.map((c: Coord) => ({ ...c }));
       map.getContainer().style.cursor = 'grabbing';
 
-      const mmHandler = (me: any) => {
+      const mmHandler = (me: LeafletMouseEvent) => {
         const polyData = polygonsRef.current[zoneIndex];
         if (!polyData) return;
         const dlat = me.latlng.lat - startLat;
@@ -752,8 +750,7 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
           ).addTo(map);
           exclusionRectPreviewRef.current = preview;
 
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const mmHandler = (me: any) => {
+          const mmHandler = (me: LeafletMouseEvent) => {
             const corners = computeRectCorners(exclusionRectP1Ref.current!, exclusionRectP2Ref.current!, [me.latlng.lat, me.latlng.lng]);
             preview.setLatLngs(corners);
           };
@@ -908,8 +905,7 @@ const LeafletMap = forwardRef<KakaoMapHandle, KakaoMapProps>(function LeafletMap
           rectPreviewRef.current = preview;
 
           // Mousemove: update preview
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const mmHandler = (me: any) => {
+          const mmHandler = (me: LeafletMouseEvent) => {
             const corners = computeRectCorners(rectP1Ref.current!, rectP2Ref.current!, [me.latlng.lat, me.latlng.lng]);
             preview.setLatLngs(corners);
           };

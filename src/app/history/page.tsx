@@ -55,14 +55,29 @@ export default function HistoryPage() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const editInputRef = useRef<HTMLInputElement>(null);
 
+  // 응답이 오류(로그인 만료 등)여도 목록이 배열이 아니면 화면이 깨지지 않게 빈 목록으로
+  const loadAnalyses = () =>
+    fetch("/api/analyses")
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => (Array.isArray(data) ? (data as Analysis[]) : []))
+      .catch(() => [] as Analysis[]);
+
   const fetchAnalyses = async () => {
-    const res = await fetch("/api/analyses");
-    const data = await res.json();
-    setAnalyses(data);
+    setAnalyses(await loadAnalyses());
     setLoading(false);
   };
 
-  useEffect(() => { fetchAnalyses(); }, []);
+  useEffect(() => {
+    let alive = true;
+    loadAnalyses().then(list => {
+      if (!alive) return;
+      setAnalyses(list);
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   useEffect(() => { if (editingId !== null) editInputRef.current?.focus(); }, [editingId]);
 
   const startEdit = (a: Analysis) => {
@@ -97,7 +112,8 @@ export default function HistoryPage() {
   const toggleSelect = (id: number) => {
     setSelectedIds(prev => {
       const s = new Set(prev);
-      s.has(id) ? s.delete(id) : s.add(id);
+      if (s.has(id)) s.delete(id);
+      else s.add(id);
       return s;
     });
   };

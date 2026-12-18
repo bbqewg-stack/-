@@ -59,7 +59,6 @@ export default async function LoginPage({
 
   return (
     <div className="sr-root min-h-screen flex bg-[#f3f6fa]">
-      {/* eslint-disable-next-line @next/next/no-css-tags */}
       <link
         rel="stylesheet"
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"

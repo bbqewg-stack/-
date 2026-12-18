@@ -440,7 +440,6 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
 
   useEffect(() => {
     syncSun();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sunRays]);
 
   useEffect(() => {
@@ -455,7 +454,6 @@ const SiteReview3D = forwardRef<SiteReview3DHandle, Props>(function SiteReview3D
 
   useEffect(() => {
     syncOverlays();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlays]);
 
   useEffect(() => {

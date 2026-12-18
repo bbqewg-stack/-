@@ -320,7 +320,6 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
     if (measureMode === "distance") map.doubleClickZoom.disable();
     else map.doubleClickZoom.enable();
     containerRef.current?.classList.toggle("sr-measuring", measureMode !== "none");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measureMode]);
 
   // ── 주변 필지 라벨: 고배율에서 화면 안의 것만 그림 ──
@@ -414,7 +413,6 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
       neighborData.current.push({ jibun: shortJibun(nb.jibun), center: layer.getBounds().getCenter() });
     }
     renderNeighborLabels();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [neighbors, showNeighbors]);
 
   // ── 이격거리 범위 ──
@@ -484,7 +482,6 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
 
   useEffect(() => {
     renderLayout();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
   // ── 경사도·음영 이미지 ──
@@ -500,12 +497,10 @@ const SiteReviewMap = forwardRef<SiteReviewMapHandle, Props>(function SiteReview
 
   useEffect(() => {
     renderOverlays();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlays]);
 
   useEffect(() => {
     renderSetback();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setback, buildings]);
 
   useImperativeHandle(ref, () => ({

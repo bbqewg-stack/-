@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ProposalData,
   loadProposalData,
+  PROPOSAL_LS_KEY,
   SITE_TYPE_LABEL,
   type SiteType,
   saveProposalData,
@@ -12,7 +13,6 @@ import {
   calcAnnualRevenueWan,
   calcBlendedRate,
   calcConstructionCostWan,
-  BLANK_PROPOSAL,
 } from "@/lib/proposalData";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -929,26 +929,32 @@ export default function ProposalPage() {
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
-    const initial = loadProposalData();
-    if (initial) {
-      setData(initial);
-    } else {
-      const t = setTimeout(() => {
-        const saved = loadProposalData();
-        if (saved) setData(saved);
-        else setNotFound(true);
-      }, 3000);
-      return () => clearTimeout(t);
-    }
+    // 저장된 초안을 읽고, 없으면 여는 쪽 탭이 저장할 때까지 잠시(3초) 기다린다
+    const first = setTimeout(() => {
+      const initial = loadProposalData();
+      if (initial) setData(initial);
+    }, 0);
+    const wait = setTimeout(() => {
+      const saved = loadProposalData();
+      if (saved) setData(prev => prev ?? saved);
+      else setNotFound(true);
+    }, 3000);
 
-    // Listen for map image update from parent tab
+    // 여는 쪽 탭에서 배치도 이미지 등을 나중에 갱신하면 반영
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "solar_proposal_draft" && e.newValue) {
-        try { setData(JSON.parse(e.newValue)); } catch {}
+      if (e.key === PROPOSAL_LS_KEY && e.newValue) {
+        try {
+          setData(JSON.parse(e.newValue));
+          setNotFound(false);
+        } catch {}
       }
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      clearTimeout(first);
+      clearTimeout(wait);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const handleChange = useCallback((updated: ProposalData) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, RefObject, useCallback, useEffect } from "react";
+import { useState, RefObject, useCallback } from "react";
 import { ModuleConfig, ZoneAdjust, MODULE_LAYOUT_LIMIT } from "@/lib/moduleLayout";
 import { KakaoMapHandle, SavedPolygon, EXCLUSION_REASON_PRESETS, getExclusionColor } from "@/components/KakaoMap";
 import { saveProposalData, DEFAULT_PROPOSAL, ProposalData } from "@/lib/proposalData";
@@ -103,13 +103,16 @@ export default function ModuleLayoutPanel({
   const [printState, setPrintState] = useState<'idle' | 'capturing' | 'preview'>('idle');
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("태양광 발전소");
-  const [location, setLocation] = useState("");
+  const [location, setLocation] = useState(externalLocation ?? "");
   const [zoneAdjusts, setZoneAdjusts] = useState<ZoneAdjust[]>([]);
   const [customReasonEditIdx, setCustomReasonEditIdx] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
+  // 지도에서 위치를 새로 찾으면 반영 (렌더 중 이전 값과 비교 — effect 안 setState 대신)
+  const [prevExternal, setPrevExternal] = useState(externalLocation);
+  if (externalLocation !== prevExternal) {
+    setPrevExternal(externalLocation);
     if (externalLocation) setLocation(externalLocation);
-  }, [externalLocation]);
+  }
 
   // Save / Load modal state
   const [saveModal, setSaveModal] = useState(false);

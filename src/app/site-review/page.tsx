@@ -263,6 +263,8 @@ export default function SiteReviewPage() {
 
   useEffect(() => {
     if (fitToken) (view3d ? map3dRef.current : mapRef.current)?.fitAll();
+    // 조회가 끝났을 때만 맞춤 — 2D/3D 전환(view3d)으로는 다시 맞추지 않음
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitToken]);
 
   const filtered = useMemo(() => {
@@ -583,7 +585,6 @@ export default function SiteReviewPage() {
 
   return (
     <div className="sr-root h-screen flex flex-col bg-slate-100 text-slate-900">
-      { }
       <link
         rel="stylesheet"
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"

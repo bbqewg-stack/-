@@ -94,7 +94,6 @@ export default function AdminPage() {
 
   return (
     <div className="sr-root h-screen flex flex-col bg-slate-100 text-slate-900">
-      {/* eslint-disable-next-line @next/next/no-css-tags */}
       <link
         rel="stylesheet"
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
