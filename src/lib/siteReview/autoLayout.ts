@@ -98,6 +98,8 @@ export interface LayoutOptions {
   /** 비포장 길은 도로로 보지 않음 — 논두렁 길·흙 농로는 공사 때 없어지고,
    *  필지 경계를 따라 나 있어 경계마다 띠 모양으로 배치가 빠지는 원인이 됨 */
   roadIgnoreUnpaved: boolean;
+  /** 토목 계획면 남북 경사 직접 지정(°) — + 남향(북쪽이 높음), − 역경사. null = 절성토 균형으로 자동 계산 */
+  planeSlope: number | null;
 }
 
 export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
@@ -122,6 +124,7 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
   roadOn: true,
   roadMargin: 1,
   roadIgnoreUnpaved: true,
+  planeSlope: null,
 };
 
 /** 수치지형도 도로중심선 포장재질 코드 중 비포장 (RDQ006 = 포장 — 도심·국도 전부, RDQ005 = 시골 좁은 길·산길에만 나옴, RDQ000 = 미분류는 도로로 봄) */
@@ -202,8 +205,10 @@ export interface LayoutZone {
   /** 피치(mm): 계획면·평지는 1개, 원지형은 범위 */
   pitchMin: number;
   pitchMax: number;
-  /** 계획면 남북 경사(°, 역경사 +) — plane 모드 */
+  /** 계획면 남북 경사(°, 역경사 +) — plane 모드, 실제 적용한 값 */
   planeNs?: number;
+  /** 절성토 균형으로 계산한 남북 경사(°, 역경사 +) — 직접 지정했을 때 비교용 */
+  planeNsAuto?: number;
   /** 계획면 동서 경사(°) — 참고 */
   planeEw?: number;
   /** 절토·성토량(㎥), 최대 절토·성토 높이(m) — plane 모드 */
@@ -376,6 +381,20 @@ function buildTerrain(grid: DemGrid, lng0: number, lat0: number): Terrain {
 }
 
 /** 최소제곱 평면 z = a + b·x + c·y (3×3 정규방정식) */
+/** 남북 기울기 c를 정해 두고 높이 a·동서 기울기 b만 맞춤 (경사 직접 지정용, 절토=성토 유지) */
+function fitPlaneFixedC(pts: { x: number; y: number; z: number }[], c: number) {
+  let n = 0, sx = 0, sz = 0, sxx = 0, sxz = 0;
+  for (const p of pts) {
+    const z = p.z - c * p.y;
+    n++; sx += p.x; sz += z; sxx += p.x * p.x; sxz += p.x * z;
+  }
+  if (n < 2) return null;
+  const mx = sx / n, mz = sz / n;
+  const Cxx = sxx - n * mx * mx;
+  const b = Math.abs(Cxx) < 1e-9 ? 0 : (sxz - n * mx * mz) / Cxx;
+  return { a: mz - b * mx, b, c };
+}
+
 function fitPlane(pts: { x: number; y: number; z: number }[]) {
   let n = 0, sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0;
   for (const p of pts) {
@@ -571,7 +590,10 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
         const [x, y] = frame.xyToUv(...terrain.center(i));
         pts.push({ x, y, z });
       }
-      const pl = fitPlane(pts);
+      const auto = fitPlane(pts);
+      // 직접 지정: 사용자 + = 남향(북쪽이 높음) → 북쪽(+y)으로 갈수록 높아짐 → c = tan(지정값)
+      const pl = o.planeSlope !== null && Number.isFinite(o.planeSlope) ? fitPlaneFixedC(pts, Math.tan(o.planeSlope / DEG)) : auto;
+      if (auto) zone.planeNsAuto = Math.atan(-auto.c) * DEG;
       if (pl) {
         planeBeta = Math.atan(-pl.c) * DEG;
         const cell = terrain.grid.res ** 2;

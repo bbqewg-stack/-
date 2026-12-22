@@ -110,10 +110,16 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           </button>
         </div>
         {result && (
-          <div className="mt-3 grid grid-cols-3 gap-px rounded-md overflow-hidden bg-white/10 ring-1 ring-white/10">
+          <div className={`mt-3 grid grid-cols-3 gap-px rounded-md overflow-hidden bg-white/10 ring-1 ring-white/10 ${stale ? "opacity-45" : ""}`}>
             <Stat label="설비 용량" value={fmt(result.kw, 2)} unit="kW" />
             <Stat label="모듈" value={fmt(result.modules)} unit="장" />
             <Stat label="블록(스트링)" value={fmt(result.blocks.length)} unit="개" />
+          </div>
+        )}
+        {result && stale && !busy && (
+          <div className="mt-1.5 text-[11.5px] text-amber-300">
+            예전 결과 ({TERRAIN_MODE_LABEL[result.options.terrain]}
+            {result.options.terrain === "plane" && result.options.planeSlope !== null && result.options.planeSlope !== undefined ? ` ${slopeText(result.options.planeSlope)}` : ""}) — 조건이 바뀌었습니다. 아래에서 다시 배치하세요
           </div>
         )}
       </div>
@@ -134,6 +140,7 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
             ))}
           </div>
           <p className="mt-2 text-[11.5px] leading-relaxed text-slate-500">{MODE_HELP[o.terrain]}</p>
+          {o.terrain === "plane" && <PlaneSlopeBox o={o} set={set} result={result} />}
         </section>
 
         {/* 규칙 */}
@@ -313,10 +320,16 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
                   </dd>
                   {z.planeNs !== undefined && (
                     <>
-                      <dt className="text-slate-500">계획면 경사</dt>
+                      <dt className="text-slate-500">계획면 경사{result.options.planeSlope !== null && result.options.planeSlope !== undefined ? " (지정)" : ""}</dt>
                       <dd className="text-right">
-                        {z.planeNs >= 0 ? `역경사 ${z.planeNs.toFixed(1)}°` : `남향 ${(-z.planeNs).toFixed(1)}°`} · 동서 {Math.abs(z.planeEw ?? 0).toFixed(1)}°
+                        {slopeText(-z.planeNs)} · 동서 {Math.abs(z.planeEw ?? 0).toFixed(1)}°
                       </dd>
+                      {result.options.planeSlope !== null && result.options.planeSlope !== undefined && z.planeNsAuto !== undefined && (
+                        <>
+                          <dt className="text-slate-500">자동 계산 경사</dt>
+                          <dd className="text-right text-slate-500">{slopeText(-z.planeNsAuto)}</dd>
+                        </>
+                      )}
                       <dt className="text-slate-500">절토 / 성토</dt>
                       <dd className="text-right">
                         {fmt(z.cut ?? 0)} / {fmt(z.fill ?? 0)}㎥
@@ -467,5 +480,75 @@ function Num({ v, onChange, min, max, step = 1, unit, disabled }: { v: number; o
       />
       {unit && <span className="text-[12px] text-slate-500">{unit}</span>}
     </span>
+  );
+}
+
+/** 남북 경사 표기 — v: + 남향(북쪽이 높음), − 역경사 */
+function slopeText(v: number) {
+  if (Math.abs(v) < 0.05) return "평탄 0°";
+  return v > 0 ? `남향 ${v.toFixed(1)}°` : `역경사 ${(-v).toFixed(1)}°`;
+}
+
+/** 토목 계획면: 계산된 경사 보기 + 남북 경사 직접 지정 */
+function PlaneSlopeBox({ o, set, result }: { o: LayoutOptions; set: (p: Partial<LayoutOptions>) => void; result: LayoutResult | null }) {
+  const manual = o.planeSlope !== null && o.planeSlope !== undefined;
+  // 계산값은 계획면으로 배치한 결과가 있을 때만 (가장 넓은 구역 기준)
+  const zones = result && result.options.terrain === "plane" ? result.zones.filter(z => z.planeNsAuto !== undefined || z.planeNs !== undefined) : [];
+  const main = [...zones].sort((a, b) => b.area - a.area)[0];
+  const autoVal = main ? -(main.planeNsAuto ?? main.planeNs ?? 0) : null;
+  const autoRounded = autoVal === null ? 0 : Math.round(autoVal * 10) / 10;
+  return (
+    <div className="mt-3 rounded-md ring-1 ring-slate-200 bg-slate-50/70 px-3 py-2.5 space-y-2 text-[12px]">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-slate-500">계산된 계획면 경사</span>
+        <span className="tabular-nums text-right">
+          {autoVal === null ? (
+            <span className="text-slate-400">계획면으로 배치하면 표시</span>
+          ) : (
+            <>
+              <b className="text-slate-900">{slopeText(autoVal)}</b>
+              {main?.planeEw !== undefined && !manual && <span className="text-slate-500"> · 동서 {Math.abs(main.planeEw).toFixed(1)}°</span>}
+              {zones.length > 1 && <span className="text-slate-400"> (가장 넓은 구역)</span>}
+            </>
+          )}
+        </span>
+      </div>
+      {main && !(result && JSON.stringify(result.options) !== JSON.stringify(o)) && (
+        <div className="flex items-baseline justify-between gap-2 text-slate-500">
+          <span>절토 / 성토{manual ? " (지정 경사)" : ""}</span>
+          <span className="tabular-nums">
+            {fmt(main.cut ?? 0)} / {fmt(main.fill ?? 0)}㎥ · 최대 {(main.maxCut ?? 0).toFixed(1)} / {(main.maxFill ?? 0).toFixed(1)}m
+          </span>
+        </div>
+      )}
+      <div className="flex items-center gap-1 rounded bg-white ring-1 ring-slate-200 p-0.5">
+        <button
+          onClick={() => set({ planeSlope: null })}
+          className={`flex-1 h-7 rounded text-[12px] font-semibold ${!manual ? "bg-[#0b1b33] text-white" : "text-slate-500 hover:text-slate-800"}`}
+        >
+          자동 (절성토 균형)
+        </button>
+        <button
+          onClick={() => set({ planeSlope: manual ? o.planeSlope : autoRounded })}
+          className={`flex-1 h-7 rounded text-[12px] font-semibold ${manual ? "bg-[#0b1b33] text-white" : "text-slate-500 hover:text-slate-800"}`}
+        >
+          경사 직접 지정
+        </button>
+      </div>
+      {manual && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-600">남북 경사</span>
+            <span className="flex items-center gap-1.5">
+              <span className="text-[11.5px] text-slate-500 tabular-nums">{slopeText(o.planeSlope ?? 0)}</span>
+              <Num v={o.planeSlope ?? 0} onChange={v => set({ planeSlope: v })} min={-30} max={30} step={0.5} unit="°" />
+            </span>
+          </div>
+          <p className="text-[11px] leading-snug text-slate-400">
+            + 는 북쪽이 높고 남쪽이 낮은 남향, − 는 역경사, 0 은 평탄. 동서 기울기와 높이는 절토·성토가 같아지게 자동으로 맞춥니다.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
