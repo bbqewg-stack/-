@@ -149,8 +149,9 @@ export default function CadCompareKakao({ parcels, neighbors, shift, source, sta
   return (
     <div className="absolute inset-0 z-[600] flex bg-slate-900/40 backdrop-blur-[1px]">
       <div className="relative flex-1 min-w-0 m-3 mr-0 rounded-l-lg overflow-hidden bg-slate-200 ring-1 ring-black/10">
-        {/* 카카오 지적편집도 그림 주소에는 PNGSD_CAD가 들어 있음 → 그 그림만 흐리게 */}
-        <style>{`.cad-cmp img[src*="PNGSD_CAD"]{opacity:var(--cad-op)}`}</style>
+        {/* 카카오 지적편집도 그림 주소: 보통 화질 PNGSD_CAD02, 고화질 PNG_CAD02 → 둘 다 "_CAD0" 포함.
+            카카오가 그림마다 opacity를 직접 넣기도 해서 !important로 덮어씀 */}
+        <style>{`.cad-cmp img[src*="_CAD0"]{opacity:var(--cad-op) !important}`}</style>
         <div ref={boxRef} className="cad-cmp absolute inset-0" style={{ ["--cad-op" as string]: String(cadOpacity / 100) }} />
         {!ready && (
           <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-[13px] text-slate-600">
