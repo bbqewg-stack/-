@@ -23,6 +23,12 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC_PATHS.includes(pathname)) return NextResponse.next();
 
+  // 내 컴퓨터 시험용(npm run dev)이고 구글 로그인 설정이 없을 때만 로그인 생략.
+  // 실제 사이트(Vercel)는 NODE_ENV=production이라 절대 해당 안 됨.
+  if (process.env.NODE_ENV === "development" && !process.env.GOOGLE_CLIENT_ID) {
+    return NextResponse.next();
+  }
+
   const s = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!s) return deny(req);
 

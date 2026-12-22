@@ -70,8 +70,8 @@ export function parseParcelText(text: string): ParsedGroup[] {
     .replace(/\.(?=\s|$)/g, " ")
     // "산 12" → "산12"
     .replace(/산\s+(\d)/g, "산$1")
-    // "도학동323" 처럼 붙어 쓴 경우 분리
-    .replace(/([가-힣])(\d)/g, (s, a, b) => (a === "산" ? s : `${a} ${b}`));
+    // "도학동323" 처럼 붙어 쓴 경우 분리 — 단 "태평로1가"·"을지로3가동"처럼 숫자가 든 동 이름은 그대로 둠
+    .replace(/([가-힣])(\d+)(?=([가-힣]?))/g, (s, a, b, next) => (a === "산" || /[가동리]/.test(next) ? s : `${a} ${b}`));
 
   const tokens = cleaned.split(/\s+/).map(t => t.trim()).filter(Boolean);
 
@@ -138,3 +138,27 @@ export const SAMPLE_INPUT = `대구 동구 도학동 323, 321, 322, 322-1, 317, 
 동구 도학동 468, 466-1, 469, 472, 471
 동구 용수동 108, 109-3, 109-2, 109, 109-5, 109-4, 109-1
 동구 용수동 101, 103`;
+
+// ── 도로명 주소 찾기 ──
+// "충청남도 아산시 탕정면 탕정로 212", "탕정로123번길 45-2 (명암리)" 처럼
+// '…로/…길 + 건물번호'가 있는 줄을 도로명 주소로 봄. 건물번호 뒤의 건물명·괄호는 버림.
+// "종로1가", "을지로3가"처럼 '…로 + 숫자 + 가'는 법정동 이름이라 제외.
+const ROAD_RE = /[가-힣0-9]+(?:로|길)(?:\s*\d+\s*번?길)?\s*\d+(?:\s*-\s*\d+)?(?![\d-]*\s*가)(?!\d)/;
+
+export interface RoadLine {
+  line: number; // 입력의 몇 번째 줄인지 (0부터)
+  original: string; // 그 줄 전체
+  address: string; // 변환에 쓸 도로명 주소 (건물번호까지)
+}
+
+export function findRoadAddressLines(text: string): RoadLine[] {
+  const out: RoadLine[] = [];
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/\([^)]*\)/g, " ").trim();
+    const m = line.match(ROAD_RE);
+    if (!m || m.index === undefined) return;
+    const address = line.slice(0, m.index + m[0].length).replace(/\s+/g, " ").trim();
+    out.push({ line: i, original: raw, address });
+  });
+  return out;
+}

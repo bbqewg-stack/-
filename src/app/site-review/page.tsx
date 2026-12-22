@@ -23,7 +23,7 @@ import { buildSetback, classifyBuildings, DEFAULT_SETBACK, setbackBbox, SETBACK_
 import { analyzeSlope, DEFAULT_SLOPE_LIMIT, overShare, SLOPE_LIMITS, slopeClasses, slopeImage, type SlopeAnalysis, type SlopeStats } from "@/lib/siteReview/slope";
 import { buildForestMask } from "@/lib/siteReview/forest";
 import { LOSS_CLASSES, shadeAt, WINTER_CLASSES, type ShadeMap, type ShadeMetric } from "@/lib/siteReview/shadeMap";
-import { parseParcelText } from "@/lib/siteReview/parseParcels";
+import { findRoadAddressLines, parseParcelText } from "@/lib/siteReview/parseParcels";
 import { buildDxf } from "@/lib/siteReview/dxf";
 import { evaluate, LEVEL_STYLE, VERDICT_STYLE, type Verdict } from "@/lib/siteReview/regulations";
 import { describeShift, estimateCadastralShift, fetchRoadsInBox, isZeroShift, shiftParcels, shiftNeighbors, ZERO_SHIFT, type CadShift, type CadShiftSource, type ShiftEstimate } from "@/lib/siteReview/cadastralShift";
@@ -104,6 +104,12 @@ function parcelPoint(p: ReviewParcel): SolarPoint | null {
   return { lat, lng, label: p.refined ?? p.address };
 }
 
+/** 도로명 주소 줄을 뺀 입력 (변환 전·실패 줄의 건물번호를 지번으로 오인하지 않도록) */
+function withoutRoadLines(text: string): string {
+  const road = new Set(findRoadAddressLines(text).map(r => r.line));
+  return road.size ? text.split("\n").filter((_, i) => !road.has(i)).join("\n") : text;
+}
+
 export default function SiteReviewPage() {
   const [input, setInput] = useState("");
   // 조회한 그대로의 필지 (연속지적도 원래 좌표) — 화면·분석에는 아래 지적 위치 보정을 적용한 parcels를 씀
@@ -163,7 +169,49 @@ export default function SiteReviewPage() {
     } catch {}
   }, [input]);
 
-  const preview = useMemo(() => parseParcelText(input), [input]);
+  // ── 도로명 주소 → 지번 변환 ──
+  // "아산시 탕정면 탕정로 212"처럼 도로명 주소가 있는 줄은 조회 버튼을 누를 때 건물 위치의 지번으로 바꿔 입력란에 다시 씀
+  // (입력 도중 자동으로 바꾸면 건물번호를 덜 친 상태로 엉뚱한 번지가 될 수 있어 버튼 시점에만).
+  // 변환 전·실패한 줄은 지번 목록 인식에서 뺌 (건물번호를 지번으로 잘못 읽지 않도록)
+  const roadLines = useMemo(() => findRoadAddressLines(input), [input]);
+  const [roadBusy, setRoadBusy] = useState(false);
+  // 변환 결과 안내 — 변환한 그 입력이 그대로 있을 때만 보임 (다른 주소를 입력하면 사라짐)
+  const [roadResult, setRoadResult] = useState<{ text: string; notes: { from: string; to: string }[]; errors: { address: string; error: string }[] } | null>(null);
+  const roadNotes = roadResult?.text === input ? roadResult.notes : [];
+  const roadErrors = roadResult ? roadResult.errors.filter(e => roadLines.some(r => r.address === e.address)) : [];
+  const convertRoadLines = async (text: string): Promise<string> => {
+    const todo = findRoadAddressLines(text);
+    if (todo.length === 0) return text;
+    setRoadBusy(true);
+    const results = await Promise.all(
+      todo.map(async r => {
+        try {
+          const d = await (await fetch(`/api/site-review/road?address=${encodeURIComponent(r.address)}`)).json();
+          return { r, to: d.ok ? (d.jibunAddress as string) : "", error: d.ok ? "" : d.error ?? "변환 실패" };
+        } catch {
+          return { r, to: "", error: "변환 실패" };
+        }
+      })
+    );
+    setRoadBusy(false);
+    const lines = text.split("\n");
+    for (const x of results) if (x.to) lines[x.r.line] = x.to;
+    const next = lines.join("\n");
+    setRoadResult({
+      text: next,
+      notes: results.filter(x => x.to).map(x => ({ from: x.r.address, to: x.to })),
+      errors: results.filter(x => !x.to).map(x => ({ address: x.r.address, error: x.error })),
+    });
+    return next;
+  };
+  const runWithRoads = async () => {
+    if (roadLines.length === 0) return run();
+    const next = await convertRoadLines(input);
+    setInput(next);
+    if (parseParcelText(withoutRoadLines(next)).length > 0) run(next);
+  };
+
+  const preview = useMemo(() => parseParcelText(withoutRoadLines(input)), [input]);
   const previewCount = preview.reduce((s, g) => s + g.parcels.length, 0);
 
   // ── 행정구역 자동완성: 생략·약칭 주소를 정식 법정동으로 확인 ──
@@ -380,7 +428,7 @@ export default function SiteReviewPage() {
   // text·regionMap: 저장된 부지를 불러와 바로 조회할 때 (상태 갱신을 기다리지 않도록 직접 전달)
   // presetCad: 저장된 부지에 직접 맞춘 보정값이 있으면 자동 추정 대신 그 값
   const run = useCallback(async (text: string = input, regionMap?: Record<string, string>, presetCad?: CadShift) => {
-    const parsed = parseParcelText(text);
+    const parsed = parseParcelText(withoutRoadLines(text));
     const list: ReviewParcel[] = parsed.flatMap(g => {
       const region = regionMap?.[g.region] ?? resolvedRegion(g.region);
       return g.parcels.map(p => ({ ...p, region, address: `${region} ${p.jibun}`.trim(), status: "pending" as const }));
@@ -788,7 +836,10 @@ export default function SiteReviewPage() {
               />
               <div className="flex items-center justify-between mt-2">
                 <button
-                  onClick={() => setInput("")}
+                  onClick={() => {
+                    setInput("");
+                    setRoadResult(null);
+                  }}
                   disabled={!input}
                   className="text-[12px] text-slate-500 hover:text-sky-700 underline-offset-2 hover:underline disabled:invisible"
                 >
@@ -798,6 +849,26 @@ export default function SiteReviewPage() {
                   인식 <b className="text-slate-800">{previewCount}</b>필지 · {preview.length}개 묶음
                 </span>
               </div>
+
+              {(roadLines.length > 0 || roadNotes.length > 0 || roadErrors.length > 0) && (
+                <div className="mt-2 space-y-1 text-[11.5px] leading-snug">
+                  {roadLines.length > roadErrors.length && !roadBusy && (
+                    <div className="text-sky-700">도로명 주소 {roadLines.length - roadErrors.length}건 — 조회 버튼을 누르면 건물 위치의 지번으로 바꿔서 조회합니다</div>
+                  )}
+                  {roadBusy && <div className="text-sky-700">도로명 주소를 지번으로 바꾸는 중…</div>}
+                  {roadErrors.map(r => (
+                    <div key={r.address} className="text-rose-600">
+                      {r.address} — {r.error}. 주소를 확인해 주세요 (이 줄은 검토에서 빠졌습니다)
+                    </div>
+                  ))}
+                  {roadNotes.map((n, i) => (
+                    <div key={i} className="text-slate-500">
+                      도로명 <span className="text-slate-700">{n.from}</span> → 지번 <b className="text-slate-800">{n.to}</b>
+                      <span className="text-slate-400"> (건물 위치의 필지 1곳 — 여러 필지에 걸친 건물이면 나머지 지번을 더 적어 주세요)</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {!input.trim() && (
                 <RecentSearches
@@ -839,14 +910,16 @@ export default function SiteReviewPage() {
               )}
 
               <button
-                onClick={() => run()}
-                disabled={running || previewCount === 0 || unresolvedAmbiguous.length > 0 || resolving}
+                onClick={() => runWithRoads()}
+                disabled={running || roadBusy || (previewCount === 0 && roadLines.length === 0) || unresolvedAmbiguous.length > 0 || resolving}
                 className="mt-4 w-full h-10 rounded-md bg-[#0b1b33] text-white text-[13px] font-semibold tracking-tight hover:bg-[#13294b] disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors"
               >
                 {running
                   ? `조회 중… ${stats.finished}/${stats.total}`
                   : unresolvedAmbiguous.length > 0
                   ? "행정구역을 선택하세요"
+                  : roadBusy
+                  ? "도로명 주소 변환 중…"
                   : resolving
                   ? "행정구역 확인 중…"
                   : "필지 조회 및 검토 실행"}

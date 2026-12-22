@@ -29,7 +29,7 @@ function loadKakao(): Promise<any> {
       if (!window.kakao?.maps) return reject(new Error("카카오 지도를 불러오지 못했습니다"));
       window.kakao.maps.load(() => resolve(window.kakao));
     };
-    s.onerror = () => reject(new Error("카카오 지도를 불러오지 못했습니다 — 카카오 개발자 사이트(developers.kakao.com)의 앱 설정 › 플랫폼 › Web에 이 사이트 주소를 등록해야 합니다"));
+    s.onerror = () => reject(new Error("카카오 지도를 불러오지 못했습니다 — 카카오 개발자 사이트(developers.kakao.com)의 앱 › 플랫폼 키 › JavaScript 키 › JavaScript SDK 도메인에 이 사이트 주소를 등록해야 합니다"));
     document.head.appendChild(s);
   });
   sdkPromise.catch(() => (sdkPromise = null));
@@ -62,6 +62,8 @@ export default function CadCompareKakao({ parcels, neighbors, shift, source, sta
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [district, setDistrict] = useState(true);
+  // 지적편집도 진하기(%) — 경계선과 색칠이 한 장의 그림이라 색만 따로 끌 수 없어 그림 전체를 흐리게 함
+  const [cadOpacity, setCadOpacity] = useState(55);
   const [satellite, setSatellite] = useState(true);
   const [showBefore, setShowBefore] = useState(true);
   const [showAround, setShowAround] = useState(true);
@@ -93,11 +95,21 @@ export default function CadCompareKakao({ parcels, neighbors, shift, source, sta
         if (!b.isEmpty()) map.setBounds(b, 60, 60, 60, 60);
         setError("");
         setReady(true);
+        // 창 크기가 바뀌거나 처음 그릴 때 상자 크기가 덜 잡힌 경우 → 지도 다시 맞춤(아래쪽 회색 빈칸 방지)
+        const center = map.getCenter();
+        requestAnimationFrame(() => {
+          map.relayout();
+          map.setCenter(center);
+        });
       })
       .catch(e => alive && setError(e instanceof Error ? e.message : "카카오 지도를 불러오지 못했습니다"));
+    // 상자 크기가 바뀔 때마다 지도 다시 맞춤
+    const ro = new ResizeObserver(() => mapRef.current?.relayout());
+    if (boxRef.current) ro.observe(boxRef.current);
     return () => {
       alive = false;
       clearTimeout(slow);
+      ro.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -137,7 +149,9 @@ export default function CadCompareKakao({ parcels, neighbors, shift, source, sta
   return (
     <div className="absolute inset-0 z-[600] flex bg-slate-900/40 backdrop-blur-[1px]">
       <div className="relative flex-1 min-w-0 m-3 mr-0 rounded-l-lg overflow-hidden bg-slate-200 ring-1 ring-black/10">
-        <div ref={boxRef} className="absolute inset-0" />
+        {/* 카카오 지적편집도 그림 주소에는 PNGSD_CAD가 들어 있음 → 그 그림만 흐리게 */}
+        <style>{`.cad-cmp img[src*="PNGSD_CAD"]{opacity:var(--cad-op)}`}</style>
+        <div ref={boxRef} className="cad-cmp absolute inset-0" style={{ ["--cad-op" as string]: String(cadOpacity / 100) }} />
         {!ready && (
           <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-[13px] text-slate-600">
             {error || "카카오 지도를 불러오는 중…"}
@@ -176,6 +190,24 @@ export default function CadCompareKakao({ parcels, neighbors, shift, source, sta
 
         <div className="mx-4 mt-3 border-t border-slate-200 pt-3 space-y-1.5">
           <Toggle on={district} set={setDistrict}>카카오 지적편집도</Toggle>
+          {district && (
+            <div className="pl-6 pb-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-500 shrink-0">진하기</span>
+                <input
+                  type="range"
+                  min={15}
+                  max={100}
+                  step={5}
+                  value={cadOpacity}
+                  onChange={e => setCadOpacity(Number(e.target.value))}
+                  className="flex-1 accent-[#0b1b33]"
+                />
+                <span className="w-9 text-right tabular-nums text-[11px]">{cadOpacity}%</span>
+              </div>
+              <p className="text-[10.5px] text-slate-400 leading-snug">흐리게 하면 위성사진의 논두렁·밭둑이 비쳐 보여 실제 경계와 비교하기 쉽습니다</p>
+            </div>
+          )}
           <Toggle on={satellite} set={setSatellite}>위성사진 (끄면 일반 지도)</Toggle>
           <Toggle on={showBefore} set={setShowBefore}>보정 전 위치 (흰 점선)</Toggle>
           <Toggle on={showAround} set={setShowAround}>주변 필지</Toggle>
