@@ -9,7 +9,7 @@ const MODULE_PRESETS = [
   { label: "LONGI 660W",   wattage: 660 },
   { label: "JINKO 660W",   wattage: 660 },
   { label: "TRINA 730W",   wattage: 730 },
-  { label: "한화큐셀 640W", wattage: 640 },
+  { label: "한화큐셀 650W", wattage: 650 },
   { label: "한화큐셀 730W", wattage: 730 },
 ];
 

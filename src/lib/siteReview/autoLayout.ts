@@ -52,10 +52,11 @@ export interface ModulePreset {
 }
 
 export const LAYOUT_MODULES: ModulePreset[] = [
-  { label: "트리나 720W", watt: 720, width: 1303, length: 2384 },
+  // 첫 항목이 기본값
   { label: "트리나·큐셀 730W", watt: 730, width: 1303, length: 2384 },
   { label: "LONGI·JINKO 660W", watt: 660, width: 1134, length: 2382 },
-  { label: "한화큐셀 640W", watt: 640, width: 1134, length: 2382 },
+  // 650W 크기는 기존 640W(1134×2382)와 같다고 가정 — 실제 규격이 다르면 수정
+  { label: "한화큐셀 650W", watt: 650, width: 1134, length: 2382 },
 ];
 
 export interface LayoutOptions {
