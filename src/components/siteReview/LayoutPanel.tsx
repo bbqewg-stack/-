@@ -223,6 +223,12 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
           >
             <Num v={o.roadMargin} onChange={v => set({ roadMargin: v })} min={0} max={10} step={0.5} unit="m 여유" disabled={!o.roadOn} />
           </Toggle>
+          {o.roadOn && (
+            <div className="flex items-center gap-2 pl-[42px] -mt-1 text-[11.5px] text-slate-500">
+              <span className="flex-1 leading-snug">이보다 좁은 길(논두렁 길·좁은 농로)은 공사 때 없어지는 길로 보고 무시</span>
+              <Num v={o.roadMinWidth} onChange={v => set({ roadMinWidth: v })} min={0} max={10} step={0.5} unit="m 미만" />
+            </div>
+          )}
           <Toggle on={o.waterOn} onChange={v => set({ waterOn: v })} label="공공 지목 필지" hint="도로·구거·하천·제방·유지·철도 지목은 배치에서 뺌" />
 
           {/* 필지별 포함/제외 */}
@@ -342,7 +348,7 @@ export default function LayoutPanel({ parcels, result, onResult, options: o, onO
               )}
               {(result.excluded.road ?? 0) > 0 && (
                 <ExcludeLine color={EXCLUDE_COLORS.road}>
-                  실제 도로(폭 + 양옆 {result.options.roadMargin}m) 제외 {fmt(result.excluded.road)}㎡ — 수치지형도 기준, 최근 개설 도로는 빠질 수 있음
+                  실제 도로(폭 {result.options.roadMinWidth ?? 0}m 이상, 폭 + 양옆 {result.options.roadMargin}m) 제외 {fmt(result.excluded.road)}㎡ — 수치지형도 기준, 최근 개설 도로는 빠질 수 있음
                 </ExcludeLine>
               )}
               {result.excluded.parcels.length > 0 && (
