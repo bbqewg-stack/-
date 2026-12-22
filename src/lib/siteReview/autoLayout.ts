@@ -95,9 +95,9 @@ export interface LayoutOptions {
   /** 실제 도로(수치지형도 도로선) 제외, 도로 가장자리에서 띄울 여유(m) */
   roadOn: boolean;
   roadMargin: number;
-  /** 이 폭(m)보다 좁은 길은 도로로 보지 않음 — 논두렁 길·좁은 농로는 공사 때 없어지고,
-   *  필지 경계를 따라 나 있어 경계마다 띠 모양으로 배치가 빠지는 원인이 됨 (0 = 모든 길 제외) */
-  roadMinWidth: number;
+  /** 비포장 길은 도로로 보지 않음 — 논두렁 길·흙 농로는 공사 때 없어지고,
+   *  필지 경계를 따라 나 있어 경계마다 띠 모양으로 배치가 빠지는 원인이 됨 */
+  roadIgnoreUnpaved: boolean;
 }
 
 export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
@@ -121,8 +121,11 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
   excluded: [],
   roadOn: true,
   roadMargin: 1,
-  roadMinWidth: 3,
+  roadIgnoreUnpaved: true,
 };
+
+/** 수치지형도 도로중심선 포장재질 코드 중 비포장 (RDQ006 = 포장 — 도심·국도 전부, RDQ005 = 시골 좁은 길·산길에만 나옴, RDQ000 = 미분류는 도로로 봄) */
+const UNPAVED = "RDQ005";
 
 /** 도로 폭 자료가 없을 때 가정 폭(m) */
 const ROAD_DEFAULT_WIDTH = 3;
@@ -140,7 +143,7 @@ export function layoutExclusionText(o: LayoutOptions): string {
     n.steepOn ? `경사 ${n.steepLimit}° 이상` : "",
     n.shadeOn ? `음영 손실 ${n.shadeLimit}% 이상` : "",
     n.waterOn ? "도로·구거·하천 지목" : "",
-    n.roadOn ? `실제 도로(폭 ${n.roadMinWidth}m 이상, +${n.roadMargin}m)` : "",
+    n.roadOn ? `실제 도로(${n.roadIgnoreUnpaved ? "포장도로만, " : ""}+${n.roadMargin}m)` : "",
     n.excluded.length ? `지정 필지 ${n.excluded.length}곳` : "",
   ]
     .filter(Boolean)
@@ -442,8 +445,7 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
     else {
       const strips: Feature<Polygon | MultiPolygon>[] = [];
       for (const r of ctx.roads) {
-        // 폭 자료가 있고 기준보다 좁으면 건너뜀 (폭 자료 없는 길은 기본 폭으로 보고 제외)
-        if (r.width > 0 && r.width < o.roadMinWidth) continue;
+        if (o.roadIgnoreUnpaved && r.pave === UNPAVED) continue;
         const half = (r.width > 0 ? r.width : ROAD_DEFAULT_WIDTH) / 2 + o.roadMargin;
         for (const line of r.lines) {
           if (line.length < 2) continue;
