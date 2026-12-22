@@ -127,6 +127,9 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
 /** 수치지형도 도로중심선 포장재질 코드 중 비포장 (RDQ006 = 포장 — 도심·국도 전부, RDQ005 = 시골 좁은 길·산길에만 나옴, RDQ000 = 미분류는 도로로 봄) */
 const UNPAVED = "RDQ005";
 
+/** 붙은 필지 사이 틈을 메우는 폭(m) — 이보다 2배 좁은 틈은 한 덩어리로 봄 */
+const GAP_CLOSE = 0.5;
+
 /** 도로 폭 자료가 없을 때 가정 폭(m) */
 const ROAD_DEFAULT_WIDTH = 3;
 
@@ -421,12 +424,18 @@ export async function runAutoLayout(parcels: ReviewParcel[], opts: LayoutOptions
   const polys = used.map(p => feature(p.geometry as Polygon | MultiPolygon));
   let outline: Feature<Polygon | MultiPolygon> | null;
   try {
-    outline = polys.length === 1 ? polys[0] : (union(featureCollection(polys)) as Feature<Polygon | MultiPolygon> | null);
+    // 붙은 필지끼리도 경계 좌표가 수 cm씩 어긋나 가느다란 틈(바깥과 이어진 금)이 남는 경우가 많음 —
+    // 그대로 안쪽선을 만들면 그 금이 '이격 × 2' 폭의 띠로 벌어져 필지 경계마다 배치가 빠짐.
+    // 그래서 필지마다 GAP_CLOSE만큼 키워 합친 뒤, 안쪽선을 그만큼 더 들여 바깥 경계는 원래대로 맞춤.
+    outline = polys.length === 1
+      ? polys[0]
+      : (union(featureCollection(polys.map(f => (buffer(f, GAP_CLOSE, { units: "meters", steps: 4 }) as Feature<Polygon | MultiPolygon> | undefined) ?? f))) as Feature<Polygon | MultiPolygon> | null);
   } catch {
     outline = null;
   }
   if (!outline) return empty("필지 경계를 합치지 못했습니다");
-  let insetArea = (o.inset > 0 ? buffer(outline, -o.inset, { units: "meters", steps: 8 }) : outline) as Feature<Polygon | MultiPolygon> | null | undefined;
+  const insetBy = o.inset + (polys.length > 1 ? GAP_CLOSE : 0);
+  let insetArea = (insetBy > 0 ? buffer(outline, -insetBy, { units: "meters", steps: 8 }) : outline) as Feature<Polygon | MultiPolygon> | null | undefined;
   if (!insetArea || !insetArea.geometry) return empty(`경계에서 ${o.inset}m 안쪽에 남는 면적이 없습니다`);
 
   const box = geometriesBox([insetArea.geometry as GeoGeometry]);
